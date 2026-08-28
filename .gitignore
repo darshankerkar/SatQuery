@@ -1,0 +1,68 @@
+# ──────────────────────────────────────────────
+# Node / Next.js
+# ──────────────────────────────────────────────
+node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+.npm
+
+# ──────────────────────────────────────────────
+# Environment variables
+# ──────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ──────────────────────────────────────────────
+# Python / FastAPI
+# ──────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+.python-version
+pip-log.txt
+pip-delete-this-directory.txt
+
+# ──────────────────────────────────────────────
+# Jupyter / ML artefacts
+# ──────────────────────────────────────────────
+.ipynb_checkpoints/
+*.h5
+*.onnx
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# ──────────────────────────────────────────────
+# OS / Editor
+# ──────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.log
+
+# ──────────────────────────────────────────────
+# Misc
+# ──────────────────────────────────────────────
+coverage/
+.nyc_output/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
