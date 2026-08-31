@@ -8,6 +8,8 @@ interface BiTemporalUploaderProps {
   after: UploadedImage | null;
   onBeforeChange: (img: UploadedImage | null) => void;
   onAfterChange: (img: UploadedImage | null) => void;
+  onBeforeFile?: (file: File | null) => void;
+  onAfterFile?: (file: File | null) => void;
 }
 
 export function BiTemporalUploader({
@@ -15,6 +17,8 @@ export function BiTemporalUploader({
   after,
   onBeforeChange,
   onAfterChange,
+  onBeforeFile,
+  onAfterFile,
 }: BiTemporalUploaderProps) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -31,6 +35,7 @@ export function BiTemporalUploader({
           label="Baseline Image"
           value={before}
           onChange={onBeforeChange}
+          onFile={onBeforeFile}
           defaultModality="optical"
           showModalityBadge={false}
         />
@@ -49,6 +54,7 @@ export function BiTemporalUploader({
           label="Surveillance Image"
           value={after}
           onChange={onAfterChange}
+          onFile={onAfterFile}
           defaultModality="optical"
           showModalityBadge={false}
         />

@@ -8,6 +8,8 @@ interface OpticalSARUploaderProps {
   sar: UploadedImage | null;
   onOpticalChange: (img: UploadedImage | null) => void;
   onSARChange: (img: UploadedImage | null) => void;
+  onOpticalFile?: (file: File | null) => void;
+  onSarFile?: (file: File | null) => void;
 }
 
 export function OpticalSARUploader({
@@ -15,6 +17,8 @@ export function OpticalSARUploader({
   sar,
   onOpticalChange,
   onSARChange,
+  onOpticalFile,
+  onSarFile,
 }: OpticalSARUploaderProps) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -29,6 +33,7 @@ export function OpticalSARUploader({
           label="Optical Image"
           value={optical}
           onChange={onOpticalChange}
+          onFile={onOpticalFile}
           defaultModality="optical"
           showModalityBadge={false}
         />
@@ -45,6 +50,7 @@ export function OpticalSARUploader({
           label="SAR Image"
           value={sar}
           onChange={onSARChange}
+          onFile={onSarFile}
           defaultModality="sar"
           showModalityBadge={false}
         />

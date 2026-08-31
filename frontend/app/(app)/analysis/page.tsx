@@ -4,7 +4,6 @@ import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
   Play,
-  MapPin,
   CheckCircle2,
 } from "lucide-react";
 import { InputModeSelector } from "@/components/upload/InputModeSelector";
@@ -23,10 +22,16 @@ export default function AnalysisPage() {
   const [afterImage, setAfterImage] = useState<UploadedImage | null>(null);
   const [opticalImage, setOpticalImage] = useState<UploadedImage | null>(null);
   const [sarImage, setSarImage] = useState<UploadedImage | null>(null);
+
+  // Store raw File objects for API submission
+  const [filePrimary, setFilePrimary] = useState<File | null>(null);
+  const [fileSecondary, setFileSecondary] = useState<File | null>(null);
+
   const [query, setQuery] = useState(
     "Quantify new infrastructure development and built-up land conversion between the two dates."
   );
   const [activePreset, setActivePreset] = useState<PresetScene | null>(PRESET_SCENES[0]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useMemo(() => {
     if (activePreset && !beforeImage && !singleImage) {
@@ -57,6 +62,9 @@ export default function AnalysisPage() {
     setActivePreset(preset);
     setInputMode(preset.inputMode);
     setQuery(preset.suggestedQuery);
+    // Clear real files when switching to a preset (presets use mock images)
+    setFilePrimary(null);
+    setFileSecondary(null);
 
     if (preset.inputMode === "single") {
       setSingleImage({
@@ -125,11 +133,106 @@ export default function AnalysisPage() {
     return !!opticalImage && !!sarImage;
   }, [inputMode, singleImage, beforeImage, afterImage, opticalImage, sarImage]);
 
-  const canAnalyze = hasImages && query.trim().length > 3;
+  const canAnalyze = hasImages && query.trim().length > 3 && !isSubmitting;
 
-  const handleAnalyze = () => {
+  // ── Determine whether user uploaded real files or chose a preset ──
+  const hasRealFiles = useMemo(() => {
+    if (inputMode === "single") return !!filePrimary;
+    if (inputMode === "bitemporal") return !!filePrimary || !!fileSecondary;
+    return !!filePrimary || !!fileSecondary;
+  }, [inputMode, filePrimary, fileSecondary]);
+
+  const handleImageChange = (
+    slot: "primary" | "secondary",
+    img: UploadedImage | null,
+    setter: (v: UploadedImage | null) => void
+  ) => {
+    setter(img);
+    // If img has a blob previewUrl, we need the actual File
+    // The File is stored via the onFile callback passed into ImageUploader
+    if (!img) {
+      if (slot === "primary") setFilePrimary(null);
+      else setFileSecondary(null);
+    }
+  };
+
+  const handleAnalyze = async () => {
     if (!canAnalyze) return;
+    setIsSubmitting(true);
+
+    // Store context in sessionStorage for the processing page
+    const context = {
+      query,
+      inputMode,
+      hasRealFiles,
+      primaryPreviewUrl:
+        inputMode === "single"
+          ? singleImage?.previewUrl
+          : inputMode === "bitemporal"
+          ? beforeImage?.previewUrl
+          : opticalImage?.previewUrl,
+      secondaryPreviewUrl:
+        inputMode === "bitemporal"
+          ? afterImage?.previewUrl
+          : sarImage?.previewUrl,
+    };
+    sessionStorage.setItem("satquery_analysis_context", JSON.stringify(context));
+
+    // If real files were uploaded, convert to base64 and store for the processing page
+    if (hasRealFiles && filePrimary) {
+      const toBase64 = (f: File): Promise<string> =>
+        new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res((r.result as string).split(",")[1]);
+          r.onerror = rej;
+          r.readAsDataURL(f);
+        });
+
+      try {
+        const primaryB64 = await toBase64(filePrimary);
+        sessionStorage.setItem("satquery_primary_b64", primaryB64);
+        sessionStorage.setItem("satquery_primary_mime", filePrimary.type || "image/jpeg");
+
+        if (fileSecondary) {
+          const secondaryB64 = await toBase64(fileSecondary);
+          sessionStorage.setItem("satquery_secondary_b64", secondaryB64);
+          sessionStorage.setItem("satquery_secondary_mime", fileSecondary.type || "image/jpeg");
+        } else {
+          sessionStorage.removeItem("satquery_secondary_b64");
+        }
+      } catch {
+        // If encoding fails, fall through to mock processing
+      }
+    } else {
+      // Preset selected — no real files; processing page will use mock flow
+      sessionStorage.removeItem("satquery_primary_b64");
+      sessionStorage.removeItem("satquery_secondary_b64");
+    }
+
+    setIsSubmitting(false);
     router.push(`/processing?mode=${inputMode}`);
+  };
+
+  // ── Wrapped setters that also capture Files ──────────────────────
+  const handleSingleChange = (img: UploadedImage | null) => {
+    setSingleImage(img);
+    setActivePreset(null);
+  };
+  const handleBeforeChange = (img: UploadedImage | null) => {
+    setBeforeImage(img);
+    setActivePreset(null);
+  };
+  const handleAfterChange = (img: UploadedImage | null) => {
+    setAfterImage(img);
+    setActivePreset(null);
+  };
+  const handleOpticalChange = (img: UploadedImage | null) => {
+    setOpticalImage(img);
+    setActivePreset(null);
+  };
+  const handleSarChange = (img: UploadedImage | null) => {
+    setSarImage(img);
+    setActivePreset(null);
   };
 
   return (
@@ -196,15 +299,29 @@ export default function AnalysisPage() {
               onChange={(mode) => {
                 setInputMode(mode);
                 setActivePreset(null);
+                setFilePrimary(null);
+                setFileSecondary(null);
               }}
             />
           </section>
 
           {/* Section: Satellite Imagery Dropzones */}
           <section className="space-y-1.5">
-            <span className="text-[10px] font-semibold text-[#696E71] uppercase tracking-wider block">
-              Satellite Imagery
-            </span>
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold text-[#696E71] uppercase tracking-wider block">
+                Satellite Imagery
+              </span>
+              {hasRealFiles && (
+                <span className="text-[10px] text-[#7E9A72] font-mono px-2 py-0.5 rounded-[2px] bg-[#1D2023] border border-[#303438]">
+                  ● REAL FILES — GEMINI ANALYSIS
+                </span>
+              )}
+              {!hasRealFiles && hasImages && (
+                <span className="text-[10px] text-[#D4A84F] font-mono px-2 py-0.5 rounded-[2px] bg-[#1D2023] border border-[#303438]">
+                  ● PRESET SCENE — MOCK FLOW
+                </span>
+              )}
+            </div>
 
             <div className="p-3 rounded-[2px] border border-[#303438] bg-[#17191C]">
               {inputMode === "single" && (
@@ -212,7 +329,8 @@ export default function AnalysisPage() {
                   label="Satellite Image"
                   sublabel="Optical, SAR, or multispectral"
                   value={singleImage}
-                  onChange={setSingleImage}
+                  onChange={handleSingleChange}
+                  onFile={(f) => setFilePrimary(f)}
                   defaultModality="optical"
                 />
               )}
@@ -220,16 +338,20 @@ export default function AnalysisPage() {
                 <BiTemporalUploader
                   before={beforeImage}
                   after={afterImage}
-                  onBeforeChange={setBeforeImage}
-                  onAfterChange={setAfterImage}
+                  onBeforeChange={handleBeforeChange}
+                  onAfterChange={handleAfterChange}
+                  onBeforeFile={(f) => setFilePrimary(f)}
+                  onAfterFile={(f) => setFileSecondary(f)}
                 />
               )}
               {inputMode === "optical-sar" && (
                 <OpticalSARUploader
                   optical={opticalImage}
                   sar={sarImage}
-                  onOpticalChange={setOpticalImage}
-                  onSARChange={setSarImage}
+                  onOpticalChange={handleOpticalChange}
+                  onSARChange={handleSarChange}
+                  onOpticalFile={(f) => setFilePrimary(f)}
+                  onSarFile={(f) => setFileSecondary(f)}
                 />
               )}
             </div>
@@ -253,6 +375,7 @@ export default function AnalysisPage() {
             <div className="text-xs text-[#696E71]">
               {!hasImages && "Upload imagery to enable analysis."}
               {hasImages && !query.trim() && "Enter a query to continue."}
+              {isSubmitting && "Preparing analysis…"}
             </div>
 
             <button
@@ -266,7 +389,7 @@ export default function AnalysisPage() {
               }`}
             >
               <Play size={12} fill={canAnalyze ? "#101214" : "none"} />
-              <span>Analyze</span>
+              <span>{isSubmitting ? "Preparing…" : "Analyze"}</span>
             </button>
           </div>
         </div>

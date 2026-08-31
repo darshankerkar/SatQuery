@@ -14,6 +14,8 @@ interface ImageUploaderProps {
   sublabel?: string;
   value: UploadedImage | null;
   onChange: (image: UploadedImage | null) => void;
+  /** Called with the raw File whenever a new file is selected. Called with null on remove. */
+  onFile?: (file: File | null) => void;
   defaultModality?: ImageModality;
   showModalityBadge?: boolean;
   className?: string;
@@ -26,6 +28,7 @@ export function ImageUploader({
   sublabel,
   value,
   onChange,
+  onFile,
   defaultModality = "optical",
   showModalityBadge = true,
   className,
@@ -57,10 +60,11 @@ export function ImageUploader({
           modality: defaultModality,
         };
         onChange(img);
+        onFile?.(file); // expose raw File to parent
         setUploadState("done");
       }, 250);
     },
-    [onChange, defaultModality]
+    [onChange, onFile, defaultModality]
   );
 
   const handleDrop = useCallback(
@@ -85,6 +89,7 @@ export function ImageUploader({
   const handleRemove = () => {
     if (value?.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(value.previewUrl);
     onChange(null);
+    onFile?.(null); // clear raw file in parent
     setUploadState("idle");
     setError(null);
   };
