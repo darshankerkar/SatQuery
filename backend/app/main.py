@@ -3,7 +3,7 @@ SatQuery AI — FastAPI Backend
 SIH26167: Interactive Vision-Language Assistant for Multimodal Remote Sensing Image Analysis
 
 Architecture:
-  React → FastAPI → Gemini Orchestrator → Specialist Models → FastAPI → React
+  React → FastAPI → (Gemini Vision validates) → (Groq NLP routes + answers) → FastAPI → React
 
 Security:
   - Gemini API key is stored only in .env, never returned to client.
