@@ -2,29 +2,26 @@
 SatQuery AI Orchestrator — SIH26167
 =====================================
 Two-stage pipeline:
-  Stage 1 — Gemini (Vision): Validate if image is satellite/RS imagery.
-             Returns image modality + brief scene description.
+  Stage 1 — Local ResNet18: Validate if image is genuine satellite/RS imagery.
+             Returns image modality + scene feature description + validation status.
   Stage 2 — Groq (Text/NLP): Ultra-fast LLaMA model classifies the user query,
              routes to the correct specialist model, and generates the detailed answer.
 
-The Gemini API key is NEVER exposed to the frontend.
 The Groq API key is NEVER exposed to the frontend.
 """
 from __future__ import annotations
 
 import os
 import json
-import base64
 import logging
 from typing import Any, Optional
 
 import certifi
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types as gtypes
 from groq import Groq
 
-from models.registry import TASK_TO_MODEL, get_model
+from models.registry import TASK_TO_MODEL
+from agent.resnet_validator import ResNet18Validator
 
 load_dotenv()
 
@@ -35,21 +32,6 @@ logger = logging.getLogger(__name__)
 # ─────────────────────────────────────────────────────────────
 os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
-
-# ─────────────────────────────────────────────────────────────
-# Gemini Client (Vision only — satellite validation)
-# ─────────────────────────────────────────────────────────────
-_GEMINI_KEY = os.getenv("GEMINI_API_KEY")
-if not _GEMINI_KEY:
-    raise RuntimeError("GEMINI_API_KEY not set in environment")
-
-_gemini = genai.Client(api_key=_GEMINI_KEY)
-
-_GEMINI_MODELS = ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.5-flash"]
-
-_GEN_CFG = gtypes.GenerateContentConfig(
-    automatic_function_calling=gtypes.AutomaticFunctionCallingConfig(disable=True)
-)
 
 # ─────────────────────────────────────────────────────────────
 # Groq Client (Text NLP — fast task routing & answer generation)
@@ -89,74 +71,15 @@ def _safe_json(text: str) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────
-# Stage 1 — Gemini Vision: Is this a satellite image?
+# Stage 1 — ResNet18: Validate whether image is satellite
 # ─────────────────────────────────────────────────────────────
 
-_VISION_PROMPT = """You are a remote-sensing image validation expert.
-
-Look at the provided image(s) and determine:
-1. Is this a satellite, aerial, or remote-sensing image? (top-down/oblique overhead view, radar imagery, multispectral raster, etc.)
-2. If yes, what is the image modality?
-3. Briefly describe what you see in the scene (1-2 sentences).
-
-Respond ONLY with valid JSON:
-{
-  "is_satellite": true | false,
-  "rejection_reason": null | "reason if not satellite",
-  "modality": "optical" | "sar" | "multispectral" | "unknown",
-  "scene_description": "Brief 1-2 sentence description of what is visible in the image"
-}"""
-
-def _gemini_validate_image(
+def _validate_satellite_image(
     image_primary_b64: Optional[str],
-    image_secondary_b64: Optional[str],
+    image_secondary_b64: Optional[str] = None,
 ) -> dict[str, Any]:
-    contents: list[Any] = []
-    for b64 in [image_primary_b64, image_secondary_b64]:
-        if b64:
-            try:
-                raw = base64.b64decode(b64)
-                contents.append(gtypes.Part.from_bytes(data=raw, mime_type="image/jpeg"))
-            except Exception as e:
-                logger.warning("Image decode error: %s", e)
-
-    contents.append(_VISION_PROMPT)
-
-    for model in _GEMINI_MODELS:
-        try:
-            resp = _gemini.models.generate_content(
-                model=model,
-                contents=contents,
-                config=_GEN_CFG,
-            )
-            if resp and resp.text:
-                result = _safe_json(resp.text)
-                if result:
-                    return result
-        except Exception as e:
-            err_str = str(e)
-            # 429 quota exhausted — skip remaining Gemini models immediately
-            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
-                logger.warning(
-                    "Gemini quota exhausted (%s). Skipping to Groq-only mode.", model
-                )
-                return {
-                    "is_satellite": True,
-                    "rejection_reason": None,
-                    "modality": "optical",
-                    "scene_description": "Satellite/aerial imagery provided for analysis.",
-                    "_gemini_skipped": True,
-                }
-            logger.warning("Gemini model %s failed: %s", model, e)
-
-    # All Gemini models exhausted — assume satellite, let Groq handle
-    return {
-        "is_satellite": True,
-        "rejection_reason": None,
-        "modality": "optical",
-        "scene_description": "Satellite/aerial imagery provided for analysis.",
-        "_gemini_skipped": True,
-    }
+    validator = ResNet18Validator.get_instance()
+    return validator.validate_images(image_primary_b64, image_secondary_b64)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -239,7 +162,7 @@ Provide your expert remote-sensing analysis and JSON response now."""
         "change_area_km2": None,
         "total_change_pct": None,
         "execution_summary": [
-            "Satellite image validated",
+            "Satellite image validated via ResNet18",
             "Query processed via NLP routing",
             "Analysis generated",
         ],
@@ -256,9 +179,10 @@ def orchestrate(
     image_primary_b64: Optional[str],
     image_secondary_b64: Optional[str] = None,
 ) -> dict[str, Any]:
-    # ── Stage 1: Gemini vision validates the image ──
-    vision = _gemini_validate_image(image_primary_b64, image_secondary_b64)
-    logger.info("Vision validation: is_satellite=%s modality=%s", vision.get("is_satellite"), vision.get("modality"))
+    # ── Stage 1: ResNet18 vision validates the image ──
+    vision = _validate_satellite_image(image_primary_b64, image_secondary_b64)
+    logger.info("ResNet18 validation: is_satellite=%s modality=%s confidence=%s", 
+                vision.get("is_satellite"), vision.get("modality"), vision.get("confidence"))
 
     if not vision.get("is_satellite", True):
         return {
@@ -271,11 +195,11 @@ def orchestrate(
                 "The uploaded image does not appear to be satellite or remote-sensing imagery. "
                 "Please upload a satellite, aerial, or radar image.",
             ),
-            "confidence": None,
+            "confidence": vision.get("confidence"),
             "visual_evidence": {"bounding_boxes": [], "masks": [], "change_map": None},
             "execution_summary": [
-                "Gemini vision validator: image rejected",
-                "Not a satellite/RS image",
+                "ResNet18 vision validator: image rejected",
+                vision.get("rejection_reason", "Not a satellite/RS image"),
             ],
             "fallback_used": False,
         }
@@ -318,7 +242,7 @@ def orchestrate(
         confidence = round(confidence * 100, 1)
 
     exec_summary = analysis.get("execution_summary", [
-        "Gemini vision: satellite imagery confirmed",
+        "ResNet18 vision: satellite imagery confirmed",
         f"Groq NLP: task classified as {task}",
         f"Specialist model: {model_id}",
         "Analysis complete",

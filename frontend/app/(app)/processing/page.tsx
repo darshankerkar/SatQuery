@@ -9,6 +9,7 @@ import type { InputMode, ProcessingStep, TaskType } from "@/lib/types";
 import { Satellite } from "lucide-react";
 import { mapBackendToAnalysisResult } from "@/lib/api";
 import type { BackendAnalysisResult } from "@/lib/api";
+import { getItemIDB } from "@/lib/idb";
 
 const BACKEND_URL =
   process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:8000";
@@ -16,9 +17,10 @@ const BACKEND_URL =
 function ProcessingInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const inputMode = (searchParams.get("mode") as InputMode) || "bitemporal";
+  const inputMode = (searchParams.get("mode") as InputMode) || "single";
 
-  const mockResult = MOCK_RESULTS.find((r) => r.inputMode === inputMode) ?? MOCK_RESULTS[0];
+  const mockResult =
+    MOCK_RESULTS.find((r) => r.inputMode === inputMode) ?? MOCK_RESULTS[0];
 
   const [steps, setSteps] = useState<ProcessingStep[]>(
     PROCESSING_STEPS.map((s) => ({ ...s, status: "pending" as const }))
@@ -27,89 +29,135 @@ function ProcessingInner() {
   const [taskType, setTaskType] = useState<TaskType | null>(null);
   const [showExecution, setShowExecution] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // context held in state so JSX can read query for display
+  const [queryLabel, setQueryLabel] = useState<string | null>(null);
+
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const apiCalledRef = useRef(false);
+  const apiCompletedRef = useRef(false);
 
   useEffect(() => {
     let idx = 0;
-    let resultId = mockResult.id;
-    let useRealApi = false;
+    let finalResultId = "last";
 
-    // ── Check if real files are available in sessionStorage ──
-    const primaryB64 = sessionStorage.getItem("satquery_primary_b64");
-    const context = (() => {
+    // ── Read imagery from IndexedDB (with sessionStorage fallback) ──
+    const contextRaw = sessionStorage.getItem("satquery_analysis_context");
+    const ctx: { query?: string; inputMode?: string } | null = contextRaw
+      ? JSON.parse(contextRaw)
+      : null;
+
+    if (ctx?.query) setQueryLabel(ctx.query);
+
+    // ── Fire live orchestration via FastAPI ──────────────────
+    (async () => {
       try {
-        const raw = sessionStorage.getItem("satquery_analysis_context");
-        return raw ? JSON.parse(raw) : null;
-      } catch { return null; }
+        const primaryB64 =
+          (await getItemIDB("satquery_primary_b64")) ||
+          sessionStorage.getItem("satquery_primary_b64");
+
+        if (!primaryB64 || !ctx?.query) return;
+
+        const primaryMime =
+          (await getItemIDB("satquery_primary_mime")) ||
+          sessionStorage.getItem("satquery_primary_mime") ||
+          "image/jpeg";
+        const secondaryB64 =
+          (await getItemIDB("satquery_secondary_b64")) ||
+          sessionStorage.getItem("satquery_secondary_b64");
+        const secondaryMime =
+          (await getItemIDB("satquery_secondary_mime")) ||
+          sessionStorage.getItem("satquery_secondary_mime") ||
+          "image/jpeg";
+
+        const b64ToBlob = (b64: string, mime: string): Blob => {
+          const bytes = atob(b64);
+          const arr = new Uint8Array(bytes.length);
+          for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
+          return new Blob([arr], { type: mime });
+        };
+
+        const form = new FormData();
+        form.append("query", ctx.query!);
+        form.append("input_mode", ctx.inputMode ?? inputMode);
+        form.append(
+          "image_primary",
+          b64ToBlob(primaryB64, primaryMime),
+          "primary.jpg"
+        );
+        if (secondaryB64) {
+          form.append(
+            "image_secondary",
+            b64ToBlob(secondaryB64, secondaryMime),
+            "secondary.jpg"
+          );
+        }
+
+        const res = await fetch(`${BACKEND_URL}/api/analyze`, {
+          method: "POST",
+          body: form,
+        });
+
+        if (!res.ok) {
+          const errData = await res
+            .json()
+            .catch(() => ({ detail: "Analysis failed" }));
+          throw new Error(
+            (errData as { detail?: string }).detail ?? `HTTP ${res.status}`
+          );
+        }
+
+        const data = (await res.json()) as BackendAnalysisResult;
+
+        if (data.task && data.task !== "invalid") {
+          setTaskType(data.task as TaskType);
+        }
+
+        const primaryDataUrl =
+          (await getItemIDB("satquery_primary_dataurl")) ||
+          sessionStorage.getItem("satquery_primary_dataurl") ||
+          undefined;
+        const secondaryDataUrl =
+          (await getItemIDB("satquery_secondary_dataurl")) ||
+          sessionStorage.getItem("satquery_secondary_dataurl") ||
+          undefined;
+
+        const mapped = mapBackendToAnalysisResult(
+          data,
+          primaryDataUrl,
+          secondaryDataUrl
+        );
+
+        // Strip image data URLs before storing — they're in IndexedDB
+        const {
+          imagePrimary,
+          imageBefore,
+          imageAfter,
+          imageOptical,
+          imageSAR,
+          ...mappedLean
+        } = mapped;
+        void imagePrimary;
+        void imageBefore;
+        void imageAfter;
+        void imageOptical;
+        void imageSAR;
+        sessionStorage.setItem(
+          "satquery_last_result",
+          JSON.stringify(mappedLean)
+        );
+        finalResultId = mapped.id;
+        apiCompletedRef.current = true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Analysis failed";
+        setError(msg);
+        apiCompletedRef.current = true;
+      }
     })();
 
-    if (primaryB64 && context?.query && !apiCalledRef.current) {
-      useRealApi = true;
-      apiCalledRef.current = true;
-
-      // Fire the real API call immediately in the background
-      (async () => {
-        try {
-          const primaryMime = sessionStorage.getItem("satquery_primary_mime") || "image/jpeg";
-          const secondaryB64 = sessionStorage.getItem("satquery_secondary_b64");
-          const secondaryMime = sessionStorage.getItem("satquery_secondary_mime") || "image/jpeg";
-
-          // Convert base64 back to Blob for FormData
-          const b64ToBlob = (b64: string, mime: string) => {
-            const bytes = atob(b64);
-            const arr = new Uint8Array(bytes.length);
-            for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-            return new Blob([arr], { type: mime });
-          };
-
-          const form = new FormData();
-          form.append("query", context.query);
-          form.append("input_mode", context.inputMode ?? inputMode);
-          form.append("image_primary", b64ToBlob(primaryB64, primaryMime), "primary.jpg");
-          if (secondaryB64) {
-            form.append("image_secondary", b64ToBlob(secondaryB64, secondaryMime), "secondary.jpg");
-          }
-
-          const res = await fetch(`${BACKEND_URL}/api/analyze`, {
-            method: "POST",
-            body: form,
-          });
-
-          if (!res.ok) {
-            const errData = await res.json().catch(() => ({ detail: "Unknown error" }));
-            throw new Error((errData as { detail?: string }).detail ?? `HTTP ${res.status}`);
-          }
-
-          const data = (await res.json()) as BackendAnalysisResult;
-
-          // Map to frontend AnalysisResult and store in sessionStorage
-          const mapped = mapBackendToAnalysisResult(
-            data,
-            context.primaryPreviewUrl,
-            context.secondaryPreviewUrl
-          );
-          sessionStorage.setItem("satquery_last_result", JSON.stringify(mapped));
-          resultId = mapped.id;
-
-          // Clean up raw image data from session storage
-          sessionStorage.removeItem("satquery_primary_b64");
-          sessionStorage.removeItem("satquery_secondary_b64");
-          sessionStorage.removeItem("satquery_primary_mime");
-          sessionStorage.removeItem("satquery_secondary_mime");
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "Analysis failed";
-          setError(msg);
-        }
-      })();
-    }
-
-    // ── Animate the processing timeline while API runs ───────
+    // ── Timeline animation ───────────────────────────────────
     const advance = () => {
       if (idx >= PROCESSING_STEPS.length) {
         setTimeout(() => {
-          if (error) return; // Don't redirect on error
-          router.push(`/results?id=${resultId}`);
+          router.push(`/results?id=${finalResultId}`);
         }, 400);
         return;
       }
@@ -122,13 +170,12 @@ function ProcessingInner() {
         }))
       );
 
-      if (idx === 2) setTimeout(() => setTaskType(mockResult.taskType), 300);
+      if (idx === 2)
+        setTimeout(
+          () => setTaskType((prev) => prev ?? mockResult.taskType),
+          300
+        );
       if (idx === 3) setTimeout(() => setShowExecution(true), 250);
-
-      // When using real API, extend some steps for realistic pacing
-      const duration = useRealApi && idx >= 2
-        ? PROCESSING_STEPS[idx].durationMs * 1.5
-        : PROCESSING_STEPS[idx].durationMs;
 
       timerRef.current = setTimeout(() => {
         setSteps((prev) =>
@@ -139,10 +186,10 @@ function ProcessingInner() {
         );
         idx++;
         advance();
-      }, duration);
+      }, PROCESSING_STEPS[idx].durationMs);
     };
 
-    timerRef.current = setTimeout(advance, 200);
+    timerRef.current = setTimeout(advance, 150);
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -156,18 +203,23 @@ function ProcessingInner() {
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#101214]">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 h-11 border-b border-[#303438] bg-[#17191C] flex-shrink-0 text-xs">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center justify-center w-6 h-6 rounded-[2px] bg-[#1D2023] border border-[#303438] text-[#A8B8A5]">
+      <div className="flex items-center justify-between px-4 h-11 border-b border-[#303438] bg-[#17191C] shrink-0 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center justify-center w-6 h-6 rounded-[2px] bg-[#1D2023] border border-[#303438] text-[#A8B8A5] shrink-0">
             <Satellite size={13} />
           </div>
-          <span className="font-semibold uppercase tracking-wider text-[#D7D9D9]">
-            Analysis Pipeline Execution
+          <span className="font-semibold uppercase tracking-wider text-[#D7D9D9] shrink-0">
+            Gemini Vision · Groq NLP
           </span>
+          {queryLabel && (
+            <span className="text-[11px] text-[#696E71] font-mono truncate ml-1">
+              &ldquo;{queryLabel}&rdquo;
+            </span>
+          )}
         </div>
 
         {/* Progress Bar */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="h-1.5 w-28 bg-[#101214] rounded-[2px] overflow-hidden border border-[#303438]">
             <div
               className="h-full bg-[#A8B8A5] transition-all duration-300"
@@ -183,7 +235,7 @@ function ProcessingInner() {
       {/* Error Banner */}
       {error && (
         <div className="px-4 py-2 bg-[#2A1A1A] border-b border-[#A66B6B]/40 text-xs text-[#C96D5D] font-mono">
-          ⚠ Analysis error: {error} — Falling back to demonstration mode.
+          ⚠ Analysis notice: {error}
         </div>
       )}
 

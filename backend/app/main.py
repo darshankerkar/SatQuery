@@ -3,10 +3,10 @@ SatQuery AI — FastAPI Backend
 SIH26167: Interactive Vision-Language Assistant for Multimodal Remote Sensing Image Analysis
 
 Architecture:
-  React → FastAPI → (Gemini Vision validates) → (Groq NLP routes + answers) → FastAPI → React
+  React → FastAPI → (ResNet18 Validator) → (Groq NLP routes + answers) → FastAPI → React
 
 Security:
-  - Gemini API key is stored only in .env, never returned to client.
+  - Groq API key is stored only in .env, never returned to client.
   - All AI calls happen server-side.
   - Error messages never expose credentials.
 """
@@ -17,6 +17,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,10 +28,26 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Preload ResNet18 classifier during startup for fast inferences
+    logger.info("Initializing SatQuery AI backend...")
+    try:
+        from agent.resnet_validator import ResNet18Validator
+        ResNet18Validator.get_instance()
+        logger.info("ResNet18 classifier preloaded successfully.")
+    except Exception as exc:
+        logger.error("Failed to preload ResNet18 model: %s", exc)
+    yield
+    logger.info("Shutting down SatQuery AI backend...")
+
+
 app = FastAPI(
     title="SatQuery AI",
     description="SIH26167 — Interactive Vision-Language Assistant for Multimodal Remote Sensing Image Analysis",
     version="0.2.0",
+    lifespan=lifespan,
 )
 
 # ── CORS — allow Next.js dev server ──────────────────────────────────────────
@@ -80,14 +97,14 @@ async def analyze(
     Main orchestration endpoint.
 
     Accepts:
-      - query        (text)
-      - input_mode   (single | bitemporal | optical-sar)
-      - image_primary  (the main / T1 / optical image)
+      - query           (text)
+      - input_mode      (single | bitemporal | optical-sar)
+      - image_primary   (the main / T1 / optical image)
       - image_secondary (optional T2 / SAR image)
 
     Returns:
-      Structured analysis result from Gemini + specialist models.
-      Never returns the Gemini API key or any secrets.
+      Structured analysis result from ResNet18 validator + Groq specialist models.
+      Never returns any secrets.
     """
     # ── Read and base64-encode uploaded images ────────────────
     try:
@@ -112,7 +129,7 @@ async def analyze(
     if input_mode not in ("single", "bitemporal", "optical-sar"):
         raise HTTPException(status_code=400, detail="Invalid input_mode.")
 
-    # ── Run Gemini orchestration ──────────────────────────────
+    # ── Run ResNet18 + Groq orchestration ─────────────────────
     logger.info("Analyze request | mode=%s | query=%s", input_mode, query[:80])
     try:
         from agent.gemini_orchestrator import orchestrate
@@ -123,7 +140,6 @@ async def analyze(
             image_secondary_b64=secondary_b64,
         )
     except Exception as exc:
-        # Never expose internal errors or key info to the client
         logger.error("Orchestration error: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=500,
@@ -136,7 +152,7 @@ async def analyze(
     result["input_mode"] = input_mode
     result["created_at"] = datetime.now(timezone.utc).isoformat()
 
-    # Safety: never return the API key or internal secrets
+    # Safety: never return internal secrets
     result.pop("_api_key", None)
 
     return result
