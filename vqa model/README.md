@@ -6,7 +6,22 @@ This directory contains Jupyter notebooks and Python scripts designed for downlo
 
 ## 🐍 Python Scripts
 
-### 1. `test_mini_internvl2.py`
+### 1. `imp.py` (VLM + Groq API Integration Pipeline)
+An end-to-end integration script that:
+1. Accepts an input image & natural language query.
+2. Runs the **Mini-InternVL2** VLM to extract raw visual features & observations.
+3. Passes the extracted visual observations and user query to the **Groq API** (`groq/compound-mini` / `llama-3.3-70b-versatile`).
+4. Generates and prints a structured, expert Geospatial Intelligence Report.
+
+**Usage:**
+```bash
+python imp.py --image path/to/image.jpg --query "Analyze urban density and infrastructure."
+```
+*Or simply run `python imp.py` for interactive input prompts.*
+
+---
+
+### 2. `test_mini_internvl2.py`
 A standalone Python script to test the **Mini-InternVL2** vision-language model locally or on GPU.
 
 **Usage:**
