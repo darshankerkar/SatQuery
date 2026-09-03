@@ -190,3 +190,106 @@ export interface ModelInfo {
   latencyMs: number;
   benchmarks: ModelBenchmark[];
 }
+
+export type UserRole = "user" | "admin";
+
+export interface User {
+  id: string;
+  email: string;
+  username: string;
+  full_name?: string | null;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface PersistentHistoryItem {
+  id: string;
+  user_id: string;
+  query: string;
+  input_mode: string;
+  task: string;
+  summary?: string;
+  findings: string[];
+  models_used: string[];
+  confidence?: number;
+  execution_summary: string[];
+  visual_evidence?: {
+    bounding_boxes?: Array<{
+      id: string;
+      label: string;
+      confidence: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }>;
+    masks?: string[];
+    change_map?: string;
+    change_area_km2?: number;
+    total_change_pct?: number;
+  };
+  metrics?: Record<string, unknown>;
+  primary_image_thumb?: string | null;
+  secondary_image_thumb?: string | null;
+  created_at: string;
+}
+
+export interface AdminOverview {
+  total_users: number;
+  total_analyses: number;
+  active_users: number;
+  task_distribution: Record<string, number>;
+  recent_activity: Array<{
+    id: string;
+    user_id?: string;
+    username: string;
+    action: string;
+    details: string;
+    created_at: string;
+  }>;
+  recent_analyses: Array<{
+    id: string;
+    user_id: string;
+    username?: string;
+    query: string;
+    input_mode: string;
+    task: string;
+    models_used: string[];
+    confidence: number;
+    created_at: string;
+    primary_image_thumb?: string | null;
+  }>;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  username: string;
+  full_name?: string | null;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+  analyses_count: number;
+  last_active?: string | null;
+}
+
+export interface AdminUploadItem {
+  id: string;
+  user_id: string;
+  username?: string;
+  query: string;
+  input_mode: string;
+  task: string;
+  primary_image_thumb?: string | null;
+  secondary_image_thumb?: string | null;
+  created_at: string;
+}
+
+

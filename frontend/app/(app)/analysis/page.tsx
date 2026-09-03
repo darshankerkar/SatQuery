@@ -2,8 +2,10 @@
 
 import { useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Play, Upload, X, ImagePlus, Satellite } from "lucide-react";
+import { Play, X, ImagePlus } from "lucide-react";
+import { SatQueryLogo } from "@/components/ui/SatQueryLogo";
 import { setItemIDB, removeItemIDB } from "@/lib/idb";
+
 
 interface DroppedImage {
   file: File;
@@ -178,7 +180,7 @@ export default function AnalysisPage() {
       <div className="flex items-center justify-between px-4 h-11 border-b border-[#303438] bg-[#17191C] flex-shrink-0 text-xs">
         <div className="flex items-center gap-2">
           <div className="flex items-center justify-center w-6 h-6 rounded-[2px] bg-[#1D2023] border border-[#303438] text-[#A8B8A5]">
-            <Satellite size={13} />
+            <SatQueryLogo variant="mark" size={16} />
           </div>
           <span className="font-semibold uppercase tracking-wider text-[#D7D9D9]">
             New Analysis
@@ -186,9 +188,10 @@ export default function AnalysisPage() {
         </div>
         <div className="flex items-center gap-2">
           <span className="text-[10px] text-[#7E9A72] font-mono px-2 py-0.5 rounded-[2px] bg-[#1D2023] border border-[#303438]">
-            ● GEMINI VISION + GROQ NLP CONNECTED
+            ● RESNET-18 + GROQ NLP AGENT CONNECTED
           </span>
         </div>
+
       </div>
 
       {/* Body */}

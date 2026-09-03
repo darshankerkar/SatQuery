@@ -6,7 +6,7 @@ import { AgentTimeline } from "@/components/processing/AgentTimeline";
 import { ProcessingStatusPanel } from "@/components/processing/ProcessingStatusPanel";
 import { PROCESSING_STEPS, MOCK_RESULTS } from "@/lib/mock-data";
 import type { InputMode, ProcessingStep, TaskType } from "@/lib/types";
-import { Satellite } from "lucide-react";
+import { SatQueryLogo } from "@/components/ui/SatQueryLogo";
 import { mapBackendToAnalysisResult } from "@/lib/api";
 import type { BackendAnalysisResult } from "@/lib/api";
 import { getItemIDB } from "@/lib/idb";
@@ -29,8 +29,18 @@ function ProcessingInner() {
   const [taskType, setTaskType] = useState<TaskType | null>(null);
   const [showExecution, setShowExecution] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // context held in state so JSX can read query for display
-  const [queryLabel, setQueryLabel] = useState<string | null>(null);
+  const [queryLabel] = useState<string | null>(() => {
+
+    if (typeof window !== "undefined") {
+      try {
+        const raw = sessionStorage.getItem("satquery_analysis_context");
+        return raw ? (JSON.parse(raw)?.query ?? null) : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const apiCompletedRef = useRef(false);
@@ -40,15 +50,14 @@ function ProcessingInner() {
     let finalResultId = "last";
 
     // ── Read imagery from IndexedDB (with sessionStorage fallback) ──
-    const contextRaw = sessionStorage.getItem("satquery_analysis_context");
+    const contextRaw = typeof window !== "undefined" ? sessionStorage.getItem("satquery_analysis_context") : null;
     const ctx: { query?: string; inputMode?: string } | null = contextRaw
       ? JSON.parse(contextRaw)
       : null;
 
-    if (ctx?.query) setQueryLabel(ctx.query);
-
     // ── Fire live orchestration via FastAPI ──────────────────
     (async () => {
+
       try {
         const primaryB64 =
           (await getItemIDB("satquery_primary_b64")) ||
@@ -91,10 +100,18 @@ function ProcessingInner() {
           );
         }
 
+        const token = (await import("@/lib/api")).getStoredToken();
+        const headers: Record<string, string> = {};
+        if (token) {
+          headers["Authorization"] = `Bearer ${token}`;
+        }
+
         const res = await fetch(`${BACKEND_URL}/api/analyze`, {
           method: "POST",
+          headers,
           body: form,
         });
+
 
         if (!res.ok) {
           const errData = await res
@@ -146,7 +163,11 @@ function ProcessingInner() {
         );
         finalResultId = mapped.id;
         apiCompletedRef.current = true;
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("satquery_history_updated"));
+        }
       } catch (err) {
+
         const msg = err instanceof Error ? err.message : "Analysis failed";
         setError(msg);
         apiCompletedRef.current = true;
@@ -206,7 +227,7 @@ function ProcessingInner() {
       <div className="flex items-center justify-between px-4 h-11 border-b border-[#303438] bg-[#17191C] shrink-0 text-xs">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex items-center justify-center w-6 h-6 rounded-[2px] bg-[#1D2023] border border-[#303438] text-[#A8B8A5] shrink-0">
-            <Satellite size={13} />
+            <SatQueryLogo variant="mark" size={16} />
           </div>
           <span className="font-semibold uppercase tracking-wider text-[#D7D9D9] shrink-0">
             Gemini Vision · Groq NLP

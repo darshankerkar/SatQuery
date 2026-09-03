@@ -22,21 +22,37 @@ function ResultsInner() {
   );
 
   useEffect(() => {
-    setLoading(true);
-    getAnalysisResult(id ?? "").then((r) => {
-      setResult(r);
-      if (r) {
-        setVisibleLayers(
-          new Set(
-            r.evidence.layers
-              .filter((l) => l.defaultVisible && l.available)
-              .map((l) => l.id)
-          )
-        );
+    let isMounted = true;
+    const fetchResult = async () => {
+      setLoading(true);
+      try {
+        const r = await getAnalysisResult(id ?? "");
+        if (isMounted) {
+          setResult(r);
+          if (r) {
+            setVisibleLayers(
+              new Set(
+                r.evidence.layers
+                  .filter((l) => l.defaultVisible && l.available)
+                  .map((l) => l.id)
+              )
+            );
+          }
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (isMounted) setLoading(false);
       }
-      setLoading(false);
-    });
+    };
+
+    fetchResult();
+
+    return () => {
+      isMounted = false;
+    };
   }, [id]);
+
 
   const toggleLayer = (layerId: EvidenceLayerType) => {
     setVisibleLayers((prev) => {
