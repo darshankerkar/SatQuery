@@ -44,8 +44,12 @@ function ProcessingInner() {
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const apiCompletedRef = useRef(false);
+  const requestFiredRef = useRef(false);
 
   useEffect(() => {
+    if (requestFiredRef.current) return;
+    requestFiredRef.current = true;
+
     let idx = 0;
     let finalResultId = "last";
 

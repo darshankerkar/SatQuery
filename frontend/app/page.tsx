@@ -28,7 +28,15 @@ export default function HomePage() {
         if (token) {
           const items = await fetchUserHistory(token);
           if (isMounted) {
-            setRecentSearches(items.slice(0, 8));
+            const seenIds = new Set<string>();
+            const uniqueItems: PersistentHistoryItem[] = [];
+            for (const item of items) {
+              if (!seenIds.has(item.id)) {
+                seenIds.add(item.id);
+                uniqueItems.push(item);
+              }
+            }
+            setRecentSearches(uniqueItems.slice(0, 8));
           }
         } else if (isMounted) {
           setRecentSearches([]);

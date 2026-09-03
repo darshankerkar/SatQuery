@@ -54,7 +54,16 @@ export function Sidebar() {
       const token = getStoredToken();
       if (token) {
         const items = await fetchUserHistory(token);
-        setHistoryItems(items);
+        // Ensure strictly unique list by ID and prompt
+        const seenIds = new Set<string>();
+        const uniqueItems: PersistentHistoryItem[] = [];
+        for (const item of items) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            uniqueItems.push(item);
+          }
+        }
+        setHistoryItems(uniqueItems);
       } else {
         setHistoryItems([]);
       }
