@@ -38,9 +38,22 @@ def generate_thumbnail_data_url(b64_str: Optional[str], max_dimension: int = 256
     try:
         raw = base64.b64decode(b64_str)
         img = Image.open(io.BytesIO(raw))
+        
+        # Handle 16-bit JP2 / GeoTIFF single band modes before thumbnail generation
+        if img.mode in ("I;16", "I", "F", "I;16L", "I;16B"):
+            import numpy as np
+            arr = np.array(img, dtype=np.float32)
+            p2, p98 = np.percentile(arr, (2, 98))
+            if p98 > p2:
+                norm = np.clip((arr - p2) / (p98 - p2) * 255.0, 0, 255).astype(np.uint8)
+            else:
+                norm = np.clip(arr, 0, 255).astype(np.uint8)
+            img = Image.fromarray(norm)
+
         img.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
-        if img.mode in ("RGBA", "P"):
+        if img.mode != "RGB":
             img = img.convert("RGB")
+            
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=75)
         thumb_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")

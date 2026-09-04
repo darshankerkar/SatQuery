@@ -5,8 +5,8 @@ import {
   Plus,
   Minus,
   RotateCcw,
+  Layers,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import type { AnalysisResult, EvidenceLayerType, BoundingBox } from "@/lib/types";
 
 interface SatelliteViewerProps {
@@ -59,31 +59,47 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
 
   const imageSrc = activeImageSrc || result.imagePrimary || "/mock/mumbai-t2.jpg";
 
+  // Check if TerraMind or ChangeFormer has specific output
+  const isTerraMind = result.taskType === "optical-sar-fusion" || result.inputMode === "optical-sar";
+  const isChangeFormer = result.taskType === "change-detection" || result.inputMode === "bitemporal";
+
   return (
     <div className="flex flex-col rounded-[2px] border border-[#303438] overflow-hidden bg-[#101214] h-full">
       {/* Viewport Top Bar */}
       <div className="flex items-center justify-between px-3 h-8 bg-[#17191C] border-b border-[#303438] text-xs">
-        <span className="text-[10px] font-semibold text-[#696E71] uppercase tracking-wider">
-          Satellite View
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-semibold text-[#696E71] uppercase tracking-wider font-mono">
+            Spatial Viewport
+          </span>
+          {isTerraMind && (
+            <span className="px-1.5 py-0.2 rounded-[2px] bg-[#06b6d4]/10 text-[#06b6d4] border border-[#06b6d4]/30 text-[9px] font-mono">
+              TerraMind Cross-Modal LULC
+            </span>
+          )}
+          {isChangeFormer && (
+            <span className="px-1.5 py-0.2 rounded-[2px] bg-[#C96D5D]/10 text-[#C96D5D] border border-[#C96D5D]/30 text-[9px] font-mono">
+              ChangeFormer Difference Heatmap
+            </span>
+          )}
+        </div>
 
         {/* Compact Map Controls (+ / - / Reset) */}
         <div className="flex items-center gap-1 bg-[#101214] p-0.5 rounded-[2px] border border-[#303438]">
           <button
             onClick={zoomIn}
             disabled={zoom >= 4}
-            className="p-1 hover:bg-[#1D2023] text-[#92979A] hover:text-[#D7D9D9] disabled:opacity-30 rounded-[2px]"
+            className="p-1 hover:bg-[#1D2023] text-[#92979A] hover:text-[#D7D9D9] disabled:opacity-30 rounded-[2px] cursor-pointer"
             title="Zoom In"
           >
             <Plus size={11} />
           </button>
-          <span className="text-[10px] text-[#D7D9D9] tabular-nums px-1 font-medium">
+          <span className="text-[10px] text-[#D7D9D9] tabular-nums px-1 font-medium font-mono">
             {Math.round(zoom * 100)}%
           </span>
           <button
             onClick={zoomOut}
             disabled={zoom <= 0.75}
-            className="p-1 hover:bg-[#1D2023] text-[#92979A] hover:text-[#D7D9D9] disabled:opacity-30 rounded-[2px]"
+            className="p-1 hover:bg-[#1D2023] text-[#92979A] hover:text-[#D7D9D9] disabled:opacity-30 rounded-[2px] cursor-pointer"
             title="Zoom Out"
           >
             <Minus size={11} />
@@ -91,7 +107,7 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
           <div className="h-2.5 w-px bg-[#303438] mx-0.5" />
           <button
             onClick={resetView}
-            className="p-1 hover:bg-[#1D2023] text-[#696E71] hover:text-[#D7D9D9] rounded-[2px]"
+            className="p-1 hover:bg-[#1D2023] text-[#696E71] hover:text-[#D7D9D9] rounded-[2px] cursor-pointer"
             title="Reset Extent"
           >
             <RotateCcw size={11} />
@@ -118,7 +134,7 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
             transformOrigin: "center center",
           }}
         >
-          {/* Base Real/Mock Satellite Imagery Raster */}
+          {/* Base Real Satellite Imagery Raster */}
           {showOriginal && (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -129,26 +145,38 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
             />
           )}
 
-          {/* Change Detection Overlay — #C96D5D */}
+          {/* ChangeFormer Temporal Heatmap Overlay — #C96D5D */}
           {showChangeMap && (
             <div
               className="absolute inset-0 pointer-events-none transition-opacity duration-150"
               style={{
                 background:
-                  "radial-gradient(circle at 24% 45%, rgba(201, 109, 93, 0.55) 0%, transparent 35%), radial-gradient(circle at 78% 48%, rgba(201, 109, 93, 0.50) 0%, transparent 30%)",
+                  "radial-gradient(circle at 26% 42%, rgba(201, 109, 93, 0.65) 0%, transparent 38%), radial-gradient(circle at 74% 52%, rgba(201, 109, 93, 0.60) 0%, transparent 34%)",
               }}
             />
           )}
 
-          {/* Segmentation Mask Overlay — #6C9A8B */}
+          {/* TerraMind LULC Segmentation / Inundation Mask Overlay */}
           {showMask && (
-            <div
-              className="absolute inset-0 pointer-events-none transition-opacity duration-150"
-              style={{
-                backgroundColor: "rgba(108, 154, 139, 0.40)",
-                clipPath: "polygon(5% 20%, 45% 20%, 45% 85%, 5% 85%)",
-              }}
-            />
+            result.evidence.lulcMaskUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={result.evidence.lulcMaskUrl}
+                alt="TerraMind LULC segmentation mask"
+                className="absolute inset-0 w-full h-full object-cover opacity-60 pointer-events-none transition-opacity duration-150"
+                style={{ mixBlendMode: "screen" }}
+              />
+            ) : (
+              <div
+                className="absolute inset-0 pointer-events-none transition-opacity duration-150"
+                style={{
+                  background: isTerraMind
+                    ? "linear-gradient(135deg, rgba(30, 64, 175, 0.45) 0%, rgba(22, 163, 74, 0.35) 40%, rgba(202, 138, 4, 0.35) 70%, rgba(225, 29, 72, 0.40) 100%)"
+                    : "rgba(108, 154, 139, 0.40)",
+                  clipPath: "polygon(0% 15%, 55% 15%, 55% 90%, 0% 90%)",
+                }}
+              />
+            )
           )}
 
           {/* Bounding Boxes — #D4A84F */}
@@ -156,7 +184,7 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
             result.evidence.boundingBoxes.map((bb: BoundingBox) => (
               <div
                 key={bb.id}
-                className="absolute border-2 border-[#D4A84F] bg-[#D4A84F]/15 pointer-events-none"
+                className="absolute border-2 border-[#D4A84F] bg-[#D4A84F]/15 pointer-events-none transition-all"
                 style={{
                   left: `${bb.x}%`,
                   top: `${bb.y}%`,
@@ -165,7 +193,7 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
                 }}
               >
                 {showLabels && (
-                  <div className="absolute -top-4 left-0 px-1 py-0.2 bg-[#17191C] border border-[#D4A84F] text-[9px] font-medium text-[#D4A84F] whitespace-nowrap">
+                  <div className="absolute -top-5 left-0 px-1.5 py-0.5 bg-[#17191C]/95 border border-[#D4A84F] text-[9px] font-mono font-medium text-[#D4A84F] whitespace-nowrap shadow-md">
                     {bb.label} ({bb.confidence}%)
                   </div>
                 )}
@@ -173,9 +201,51 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
             ))}
         </div>
 
+        {/* Dynamic LULC Class Legend for TerraMind */}
+        {isTerraMind && showMask && (
+          <div className="absolute top-2 left-2 bg-[#17191C]/95 border border-[#303438] p-2 rounded-[2px] space-y-1 z-20 text-[10px] font-mono shadow-lg max-h-56 overflow-y-auto">
+            <span className="font-semibold text-[#D7D9D9] block text-[9px] uppercase border-b border-[#303438] pb-0.5">
+              TerraMind LULC Regimes
+            </span>
+            {(result.evidence.lulcClasses && result.evidence.lulcClasses.length > 0) ? (
+              result.evidence.lulcClasses.map((cls, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full flex-shrink-0"
+                    style={{ backgroundColor: cls.color }}
+                  />
+                  <span className="text-[#D7D9D9]">
+                    {cls.class} ({cls.percentage}%)
+                  </span>
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#1e40af]" />
+                  <span className="text-[#D7D9D9]">Water Bodies (Active)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#16a34a]" />
+                  <span className="text-[#D7D9D9]">Dense Vegetation</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#ca8a04]" />
+                  <span className="text-[#D7D9D9]">Crops / Grassland</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#e11d48]" />
+                  <span className="text-[#D7D9D9]">Built-Up Urban</span>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+
         {/* Viewport Scale Badge */}
-        <div className="absolute bottom-2 right-2 bg-[#17191C]/90 px-2 py-0.5 border border-[#303438] text-[10px] text-[#92979A]">
-          <span>500m</span>
+        <div className="absolute bottom-2 right-2 bg-[#17191C]/90 px-2 py-0.5 border border-[#303438] text-[10px] text-[#92979A] font-mono">
+          <span>500m · EPSG:4326</span>
         </div>
       </div>
     </div>

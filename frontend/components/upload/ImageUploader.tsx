@@ -39,11 +39,12 @@ export function ImageUploader({
   const processFile = useCallback(
     (file: File) => {
       setError(null);
-      if (!ACCEPTED_TYPES.includes(file.type) && !file.name.match(/\.(tif|tiff)$/i)) {
-        setError("Unsupported format. Use GeoTIFF, JPEG, PNG, or WebP.");
+      if (!ACCEPTED_TYPES.includes(file.type) && !file.name.match(/\.(tif|tiff|jp2)$/i)) {
+        setError("Unsupported format. Use GeoTIFF, JP2, JPEG, PNG, or WebP.");
         setUploadState("error");
         return;
       }
+
       if (file.size > MAX_SIZE_MB * 1024 * 1024) {
         setError(`File too large. Max ${MAX_SIZE_MB} MB.`);
         setUploadState("error");
@@ -149,11 +150,12 @@ export function ImageUploader({
           <input
             id={`file-input-${label}`}
             type="file"
-            accept=".jpg,.jpeg,.png,.tif,.tiff,.webp"
+            accept=".jpg,.jpeg,.png,.tif,.tiff,.webp,.jp2"
             className="hidden"
             onChange={handleFileInput}
             aria-hidden="true"
           />
+
 
           {uploadState === "loading" ? (
             <SatelliteLoader

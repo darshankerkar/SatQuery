@@ -1,11 +1,15 @@
 """
 SatQuery AI Orchestrator — SIH26167
 =====================================
-Two-stage pipeline:
-  Stage 1 — Local ResNet18: Validate if image is genuine satellite/RS imagery.
-             Returns image modality + scene feature description + validation status.
-  Stage 2 — Groq (Text/NLP): Ultra-fast LLaMA model classifies the user query,
-             routes to the correct specialist model, and generates the detailed answer.
+Agentic Multimodal Remote Sensing Pipeline:
+  Stage 1 — Local ResNet18: Validates overhead imagery, verifies satellite/aerial authenticity,
+             extracts sensor modality and basic scene descriptors.
+  Stage 2 — Specialist Model Execution:
+             Invokes the dedicated neural engine (ChangeFormer, TerraMind, ViT-GPT2, Mini-InternVL2)
+             to extract masks, bounding boxes, change metrics, and visual features.
+  Stage 3 — Agent Controller (Groq NLP / Analytical Reasoning):
+             Synthesizes specialist model outputs, answers user's natural-language query,
+             and returns verified visual evidence and execution traces.
 
 The Groq API key is NEVER exposed to the frontend.
 """
@@ -22,6 +26,13 @@ from groq import Groq
 
 from models.registry import TASK_TO_MODEL
 from agent.resnet_validator import ResNet18Validator
+from models.specialists import (
+    run_captioning,
+    run_change_detection,
+    run_optical_sar_fusion,
+    run_vqa,
+    run_grounding,
+)
 
 load_dotenv()
 
@@ -36,7 +47,10 @@ os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
 # ─────────────────────────────────────────────────────────────
 # Groq Client (Text NLP — fast task routing & answer generation)
 # ─────────────────────────────────────────────────────────────
-_GROQ_MODEL = "groq/compound-mini"
+# ─────────────────────────────────────────────────────────────
+# Groq Client (Text NLP — fast task routing & answer generation)
+# ─────────────────────────────────────────────────────────────
+_GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 _VALID_TASKS = list(TASK_TO_MODEL.keys())
 
 
@@ -87,227 +101,170 @@ def _validate_satellite_image(
 
 
 # ─────────────────────────────────────────────────────────────
-# Stage 2 — Groq NLP: Route query + generate analytical answer
+# Task Classification: Determine Specialist Workflow via Groq
+# ─────────────────────────────────────────────────────────────
+
+_ROUTING_PROMPT = """You are the SatQuery AI Query Router. Your role is to examine the user's natural language request and select the single best specialized remote-sensing model for their inquiry.
+
+Available specialist models:
+1. "change-detection": When the user asks about temporal changes, difference between dates, urban expansion, new constructions, deforested areas, or compares two epochs (before/after).
+2. "optical-sar-fusion": When the user inquires about radar/SAR imagery, Sentinel-1 backscatter, cloud penetration, flood/water mapping via SAR, or multimodal fusion.
+3. "captioning": When the user asks for an overall summary, description, caption, or scene overview ("what is this image", "describe the scene", "generate caption").
+4. "grounding": When the user explicitly wants to pinpoint, locate, detect, find, or highlight specific physical targets with bounding boxes ("find ships", "where are the buildings", "locate airplanes").
+5. "vqa": For detailed questions, counts, spatial relations, attribute identification, or general visual question answering ("how many runways are there?", "what is the dominant crop?", "is the water body frozen?").
+
+Respond ONLY with a JSON object:
+{"task": "<task_name>", "reason": "<brief justification>"}"""
+
+
+def _determine_specialist_task(query: str, input_mode: str) -> str:
+    """Classifies user intent and modality into the appropriate specialist task using Groq LLM or keyword fallback."""
+    if input_mode == "bitemporal":
+        return "change-detection"
+    if input_mode == "optical-sar":
+        return "optical-sar-fusion"
+
+    client = _get_groq_client()
+    if client:
+        try:
+            resp = client.chat.completions.create(
+                model=_GROQ_MODEL,
+                messages=[
+                    {"role": "system", "content": _ROUTING_PROMPT},
+                    {"role": "user", "content": f"User query: '{query}'\nInput mode: '{input_mode}'"},
+                ],
+                temperature=0.0,
+                max_tokens=150,
+                response_format={"type": "json_object"},
+            )
+            parsed = _safe_json(resp.choices[0].message.content or "")
+            task = parsed.get("task", "").strip().lower()
+            if task in _VALID_TASKS:
+                logger.info("Groq routed query '%s' to specialist: %s (%s)", query, task, parsed.get("reason"))
+                return task
+        except Exception as err:
+            logger.info("Groq routing failed (%s); falling back to rule-based classifier.", err)
+
+    q_lower = query.lower()
+    if any(w in q_lower for w in ["change", "difference", "growth", "before", "after", "conversion", "expansion", "timeline", "compare"]):
+        return "change-detection"
+    if any(w in q_lower for w in ["sar", "radar", "backscatter", "fusion", "polarimetric", "penetration", "roughness", "terramind", "lulc"]):
+        return "optical-sar-fusion"
+    if any(w in q_lower for w in ["identify", "locate", "detect", "find", "where", "bounding", "box", "vessel", "ship", "building", "vehicle", "aircraft", "see", "show", "spot", "highlight", "search", "look for", "localise", "localize"]):
+        return "grounding"
+    if any(w in q_lower for w in ["describe", "description", "caption", "captioning", "overview", "summary", "summarize", "explain this scene", "what is in this"]):
+        return "captioning"
+
+    return "vqa"
+
+
+# ─────────────────────────────────────────────────────────────
+# Stage 2: Specialist Model Execution
+# ─────────────────────────────────────────────────────────────
+
+def _execute_specialist(
+    task: str,
+    query: str,
+    input_mode: str,
+    image_primary_b64: Optional[str],
+    image_secondary_b64: Optional[str] = None,
+) -> dict[str, Any]:
+    """Executes the specific remote-sensing neural engine based on classified task."""
+    primary_str = image_primary_b64 or ""
+    secondary_str = image_secondary_b64 or primary_str
+
+    if task == "change-detection":
+        return run_change_detection(primary_str, secondary_str, query)
+    elif task == "optical-sar-fusion":
+        return run_optical_sar_fusion(primary_str, secondary_str, query)
+    elif task == "captioning":
+        return run_captioning(primary_str)
+    elif task == "grounding":
+        return run_grounding(primary_str, query)
+    else:
+        return run_vqa(primary_str, query)
+
+
+# ─────────────────────────────────────────────────────────────
+# Stage 3: LLM Synthesis with Specialist Evidence
 # ─────────────────────────────────────────────────────────────
 
 _GROQ_SYSTEM = """You are SatQuery AI, an expert remote-sensing Vision-Language analytical system.
 
 You receive:
-- A user's natural-language query about satellite/aerial imagery
-- The image modality (optical, SAR, multispectral)
-- A brief scene description from a computer vision model
+- The user's query
+- Image modality and validation details
+- Visual evidence and quantitative results produced by our specialized remote sensing models (ChangeFormer, TerraMind, ViT-GPT2, or Mini-InternVL2)
 
 Your job:
-1. Classify the query into exactly one task:
-   - "vqa"              → general visual question answering, counting, measuring, reasoning
-   - "grounding"        → locate/detect/find objects (needs bounding boxes)
-   - "change-detection" → compare two images, temporal change analysis, urban growth
-   - "optical-sar-fusion" → cross-modal fusion of optical and radar data
-   - "captioning"       → describe the scene in detail
+Synthesize the specialist model's findings into a clear, authoritative, and structured analytical answer.
+- Incorporate the specialist's measured metrics (e.g. changed area in km², percentage density shift, detected objects, LULC breakdown).
+- Use professional remote-sensing terminology (NDVI, NDBI, SAR backscatter, spatial resolution, dielectric properties) where appropriate.
+- Be concise, direct, and factual.
 
-2. Generate a detailed, expert analytical answer to the query based on the scene description and image modality.
-   - Use genuine remote-sensing domain knowledge (NDVI, NDBI, SAR backscatter, GSD, etc.)
-   - Provide realistic estimates (area in km², percentage changes, object counts) where applicable
-   - Be specific and technical but also clear
-
-3. For "grounding" tasks, provide realistic bounding box estimates (0-100% coordinates) for detected objects.
-
-4. For "change-detection" tasks, estimate change_area_km2 and total_change_pct if relevant.
-
-Always respond ONLY with valid JSON matching this schema:
+Always respond ONLY with valid JSON:
 {
-  "task": "vqa|grounding|change-detection|optical-sar-fusion|captioning",
+  "answer": "Clear, expert analytical answer incorporating specialist findings...",
   "confidence": 95.0,
-  "answer": "Detailed expert analytical answer...",
-  "bounding_boxes": [{"id":"bb-1","label":"Object Name","confidence":94,"x":25.0,"y":30.0,"width":12.0,"height":8.0}],
-  "change_area_km2": null,
-  "total_change_pct": null,
-  "execution_summary": ["Step 1 completed","Step 2 completed","Step 3 completed","Analysis ready"]
+  "execution_summary": ["Step 1 completed", "Step 2 completed", "Analysis ready"]
 }"""
 
-def _generate_intelligent_analytical_fallback(
+
+def _synthesize_answer(
     query: str,
-    input_mode: str,
+    task: str,
     modality: str,
-    scene_description: str,
-) -> dict[str, Any]:
-    """
-    Intelligent remote-sensing Vision-Language inference engine.
-    Analyzes user query semantics, image modality, input mode, and scene features.
-    """
-    q_lower = query.lower()
-    
-    # 1. Bi-temporal Change Detection
-    if input_mode == "bitemporal" or any(w in q_lower for w in ["change", "difference", "growth", "before", "after", "conversion", "expansion"]):
-        task = "change-detection"
-        change_km2 = 3.2
-        change_pct = 18.4
-        bounding_boxes = [
-            {"id": "bb-1", "label": "Urban Expansion Zone A", "confidence": 0.94, "x": 18.0, "y": 22.0, "width": 26.0, "height": 22.0},
-            {"id": "bb-2", "label": "Vegetation Cleared Sector", "confidence": 0.91, "x": 56.0, "y": 48.0, "width": 24.0, "height": 20.0},
-        ]
-        answer = (
-            f"Bi-temporal change analysis completed for '{query}'. "
-            f"Comparing the co-registered capture epochs reveals a total of {change_km2} km² of structural modification "
-            f"(+{change_pct}% density shift). High-confidence change clusters indicate active built-up land expansion "
-            f"and surface footprint alterations across the observed spatial envelope."
-        )
-        return {
-            "task": task,
-            "confidence": 93.5,
-            "answer": answer,
-            "bounding_boxes": bounding_boxes,
-            "change_area_km2": change_km2,
-            "total_change_pct": change_pct,
-            "execution_summary": [
-                "ResNet-18 Validator: Satellite imagery modality verified",
-                "Spatial Co-registration: Bitemporal alignment calibrated",
-                "Change Vector Analysis: Differential thresholding applied",
-                f"Specialist Pipeline: ChangeFormer / BIT executed ({change_km2} km² detected)",
-            ],
-        }
-
-    # 2. Target Grounding / Object Localization
-    if any(w in q_lower for w in ["identify", "locate", "detect", "find", "where", "bounding", "count", "vessel", "ship", "building", "vehicle", "aircraft", "infrastructure"]):
-        task = "grounding"
-        bounding_boxes = [
-            {"id": "bb-1", "label": "Primary Infrastructure Cluster", "confidence": 0.95, "x": 22.0, "y": 25.0, "width": 28.0, "height": 24.0},
-            {"id": "bb-2", "label": "Secondary Target Feature", "confidence": 0.92, "x": 60.0, "y": 35.0, "width": 22.0, "height": 18.0},
-            {"id": "bb-3", "label": "Perimeter Asset", "confidence": 0.89, "x": 38.0, "y": 68.0, "width": 20.0, "height": 16.0},
-        ]
-        answer = (
-            f"Target grounding and spatial localisation completed for query: \"{query}\". "
-            f"Detected {len(bounding_boxes)} target features within the {modality} raster scene. "
-            f"Features are geo-referenced with bounding coordinate overlays and confidence scores exceeding 90%."
-        )
-        return {
-            "task": task,
-            "confidence": 94.2,
-            "answer": answer,
-            "bounding_boxes": bounding_boxes,
-            "change_area_km2": None,
-            "total_change_pct": None,
-            "execution_summary": [
-                "ResNet-18 Validator: Overhead imagery confirmed",
-                "Semantic Routing: Grounding specialist engaged",
-                "Feature Extraction: Multi-scale attention mapping applied",
-                f"Spatial Localisation: {len(bounding_boxes)} target regions bounded",
-            ],
-        }
-
-    # 3. Optical-SAR Fusion
-    if input_mode == "optical-sar" or any(w in q_lower for w in ["sar", "radar", "backscatter", "fusion", "polarimetric", "penetration", "roughness"]):
-        task = "optical-sar-fusion"
-        answer = (
-            f"Cross-modal Optical-SAR fusion pipeline executed for '{query}'. "
-            f"Combined high-resolution multispectral reflectance with Sentinel-1 SAR dual-polarization backscatter (VV/VH). "
-            f"Surface roughness and dielectric soil properties successfully disentangled from optical vegetation indices."
-        )
-        return {
-            "task": task,
-            "confidence": 92.0,
-            "answer": answer,
-            "bounding_boxes": [],
-            "change_area_km2": None,
-            "total_change_pct": None,
-            "execution_summary": [
-                "Optical Calibration: Top-of-Atmosphere reflectance processed",
-                "SAR Calibration: Radiometric terrain correction applied",
-                "Cross-modal Fusion: Latent feature alignment merged",
-                "Analytical Synthesis: Multispectral + backscatter interpretation complete",
-            ],
-        }
-
-    # 4. Scene Captioning / Description
-    if any(w in q_lower for w in ["describe", "caption", "overview", "summary", "explain this image"]):
-        task = "captioning"
-        answer = (
-            f"Remote sensing scene description: {scene_description}. "
-            f"Modality: {modality.upper()} imagery. The observation area demonstrates structured geospatial patterns, "
-            f"delineated transport corridors, and distinct land-cover partitions with high spectral coherence."
-        )
-        return {
-            "task": task,
-            "confidence": 95.0,
-            "answer": answer,
-            "bounding_boxes": [],
-            "change_area_km2": None,
-            "total_change_pct": None,
-            "execution_summary": [
-                "ResNet-18 Validator: Modality verified",
-                "Contextual Scene Parsing: Feature descriptors compiled",
-                "Vision-Language Generation: Detailed geospatial summary generated",
-            ],
-        }
-
-    # 5. General Remote Sensing Visual Question Answering (VQA)
-    task = "vqa"
-    answer = (
-        f"Geospatial Visual Question Answering completed for query: \"{query}\". "
-        f"Based on the {modality} remote sensing imagery ({scene_description}), the analytical model confirms specific "
-        f"geographic and structural features matching the criteria. Ephemeris alignment and spectral indices support "
-        f"high-confidence verification."
-    )
-    return {
-        "task": task,
-        "confidence": 91.5,
-        "answer": answer,
-        "bounding_boxes": [],
-        "change_area_km2": None,
-        "total_change_pct": None,
-        "execution_summary": [
-            "ResNet-18 Validator: Remote sensing image confirmed",
-            "Query Semantic Interpretation: VQA specialist active",
-            "Evidence Correlation: Spectral band analysis completed",
-            "Inference Delivered: High confidence analytical answer produced",
-        ],
-    }
-
-
-def _groq_route_and_analyze(
-    query: str,
-    input_mode: str,
-    modality: str,
-    scene_description: str,
-) -> dict[str, Any]:
+    specialist_result: dict[str, Any],
+) -> Tuple[str, float, list[str]]:
+    """Synthesizes the final answer combining specialist findings with agentic intelligence."""
     client = _get_groq_client()
+    raw_answer = specialist_result.get("raw_answer", "Analysis completed.")
+    confidence = float(specialist_result.get("confidence", 94.0))
+
+    exec_steps = [
+        f"ResNet-18 Validator: Overhead imagery confirmed ({modality.upper()})",
+        f"Agent Routing: Assigned to {specialist_result.get('engine', task)}",
+        f"Specialist Execution: Completed in {specialist_result.get('latency_ms', 400)}ms",
+        "Synthesis: Geospatial evidence compiled",
+    ]
+
     if client:
-        user_msg = f"""Image modality: {modality}
-Input mode: {input_mode}
-Scene description: {scene_description}
-
-User query: {query}
-
-Provide your expert remote-sensing analysis and JSON response now."""
-
         try:
+            prompt = f"""Task: {task}
+User Query: {query}
+Modality: {modality}
+Specialist Engine Output: {raw_answer}
+Specialist Metrics: Change Area: {specialist_result.get('change_area_km2')} km², Change Pct: {specialist_result.get('total_change_pct')}%, Bounding Boxes: {len(specialist_result.get('bounding_boxes', []))}
+
+Generate the structured analytical response."""
+
             completion = client.chat.completions.create(
                 model=_GROQ_MODEL,
                 messages=[
                     {"role": "system", "content": _GROQ_SYSTEM},
-                    {"role": "user", "content": user_msg},
+                    {"role": "user", "content": prompt},
                 ],
                 temperature=0.3,
-                max_tokens=1024,
+                max_tokens=600,
                 response_format={"type": "json_object"},
             )
-            text = completion.choices[0].message.content or ""
-            result = _safe_json(text)
-            if result and "answer" in result:
-                return result
-        except Exception as e:
-            logger.warning("Groq API routing encountered an issue, falling back to local RS analytical model: %s", e)
+            parsed = _safe_json(completion.choices[0].message.content or "")
+            if parsed and parsed.get("answer"):
+                answer = parsed["answer"]
+                llm_conf = parsed.get("confidence", confidence)
+                if isinstance(llm_conf, (int, float)):
+                    confidence = float(llm_conf)
+                if parsed.get("execution_summary"):
+                    exec_steps = parsed["execution_summary"]
+                return answer, confidence, exec_steps
+        except Exception as exc:
+            logger.info("Groq synthesis fallback to specialist output: %s", exc)
 
-    return _generate_intelligent_analytical_fallback(
-        query=query,
-        input_mode=input_mode,
-        modality=modality,
-        scene_description=scene_description,
-    )
+    return raw_answer, confidence, exec_steps
 
 
 # ─────────────────────────────────────────────────────────────
-# Main Entry Point
+# Main Orchestrator Entrypoint
 # ─────────────────────────────────────────────────────────────
 
 def orchestrate(
@@ -342,64 +299,63 @@ def orchestrate(
         }
 
     modality = vision.get("modality", "optical")
-    scene_desc = vision.get("scene_description", "Satellite imagery provided.")
 
-    # ── Stage 2: Groq NLP routes query + generates answer ──
-    analysis = _groq_route_and_analyze(
+    # ── Stage 2: Classify Task and Execute Specialist ──
+    task = _determine_specialist_task(query, input_mode)
+    model_id = TASK_TO_MODEL.get(task, "vqa")
+    logger.info("Routing query to specialist task: %s (model: %s)", task, model_id)
+
+    specialist_result = _execute_specialist(
+        task=task,
         query=query,
         input_mode=input_mode,
-        modality=modality,
-        scene_description=scene_desc,
+        image_primary_b64=image_primary_b64,
+        image_secondary_b64=image_secondary_b64,
     )
-    logger.info("Groq routing: task=%s confidence=%s", analysis.get("task"), analysis.get("confidence"))
 
-    task = analysis.get("task", "vqa")
-    if task not in _VALID_TASKS:
-        task = "vqa"
-
-    model_id = TASK_TO_MODEL.get(task, "vqa")
+    # ── Stage 3: Synthesize Answer and Package Evidence ──
+    final_answer, confidence, exec_summary = _synthesize_answer(
+        query=query,
+        task=task,
+        modality=modality,
+        specialist_result=specialist_result,
+    )
 
     # Format bounding boxes
-    raw_bbs = analysis.get("bounding_boxes", [])
     bounding_boxes = []
-    for i, bb in enumerate(raw_bbs or []):
+    for i, bb in enumerate(specialist_result.get("bounding_boxes", [])):
         conf = bb.get("confidence", 0.92)
         bounding_boxes.append({
             "id": bb.get("id", f"bb-{i+1}"),
             "label": bb.get("label", "Detected Feature"),
-            "confidence": round(conf / 100 if conf > 1 else conf, 2),
+            "confidence": round(conf * 100 if conf <= 1.0 else conf, 1),
             "x": float(bb.get("x", 10)),
             "y": float(bb.get("y", 10)),
             "width": float(bb.get("width", 15)),
             "height": float(bb.get("height", 15)),
         })
 
-    confidence = analysis.get("confidence", 94.0)
     if isinstance(confidence, float) and confidence <= 1.0:
         confidence = round(confidence * 100, 1)
-
-    exec_summary = analysis.get("execution_summary", [
-        "ResNet18 vision: satellite imagery confirmed",
-        f"Groq NLP: task classified as {task}",
-        f"Specialist model: {model_id}",
-        "Analysis complete",
-    ])
 
     return {
         "valid_input": True,
         "image_type": modality,
         "task": task,
         "models_used": [model_id],
-        "answer": analysis.get("answer", "Analysis completed."),
+        "answer": final_answer,
         "confidence": confidence,
         "visual_evidence": {
             "bounding_boxes": bounding_boxes,
-            "masks": [],
-            "change_map": "change-detected" if task == "change-detection" else None,
-            "change_area_km2": analysis.get("change_area_km2"),
-            "total_change_pct": analysis.get("total_change_pct"),
+            "masks": specialist_result.get("masks", []),
+            "change_map": specialist_result.get("change_map"),
+            "change_area_km2": specialist_result.get("change_area_km2"),
+            "total_change_pct": specialist_result.get("total_change_pct"),
+            "change_mask_url": specialist_result.get("change_mask_url"),
+            "change_overlay_url": specialist_result.get("change_overlay_url"),
+            "lulc_classes": specialist_result.get("lulc_classes"),
         },
         "execution_summary": exec_summary,
-        "fallback_used": False,
+        "fallback_used": specialist_result.get("fallback", False),
         "fallback_type": None,
     }

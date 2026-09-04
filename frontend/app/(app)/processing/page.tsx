@@ -42,32 +42,66 @@ function ProcessingInner() {
     return null;
   });
 
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const apiCompletedRef = useRef(false);
-  const requestFiredRef = useRef(false);
+  const [navigating, setNavigating] = useState(false);
 
   useEffect(() => {
-    if (requestFiredRef.current) return;
-    requestFiredRef.current = true;
-
-    let idx = 0;
+    let isCancelled = false;
     let finalResultId = "last";
 
-    // ── Read imagery from IndexedDB (with sessionStorage fallback) ──
-    const contextRaw = typeof window !== "undefined" ? sessionStorage.getItem("satquery_analysis_context") : null;
-    const ctx: { query?: string; inputMode?: string } | null = contextRaw
-      ? JSON.parse(contextRaw)
-      : null;
+    // ── Timeline animation ticker ───────────────────────────
+    const ticker = setInterval(() => {
+      setSteps((prev) => {
+        const nextIdx = prev.findIndex((s) => s.status === "pending" || s.status === "active");
+        if (nextIdx === -1) return prev;
+        setCurrentIndex(nextIdx);
+        if (nextIdx === 2) setTaskType((p) => p ?? mockResult.taskType);
+        if (nextIdx === 3) setShowExecution(true);
+        return prev.map((s, i) => ({
+          ...s,
+          status: i < nextIdx ? "done" : i === nextIdx ? "active" : "pending",
+        }));
+      });
+    }, 450);
 
-    // ── Fire live orchestration via FastAPI ──────────────────
-    (async () => {
-
+    const completeAndNavigate = (resId: string) => {
+      clearInterval(ticker);
+      setSteps((prev) => prev.map((s) => ({ ...s, status: "done" })));
+      setCurrentIndex(PROCESSING_STEPS.length);
+      setNavigating(true);
+      const targetUrl = `/results?id=${resId}`;
       try {
+        router.push(targetUrl);
+      } catch (e) {
+        console.warn("router.push failed, using location.href:", e);
+      }
+      // Safety fallback: if Next.js router transition stalls, navigate directly
+      setTimeout(() => {
+        if (typeof window !== "undefined" && window.location.pathname.includes("/processing")) {
+          window.location.href = targetUrl;
+        }
+      }, 500);
+    };
+
+    // ── Live Backend Orchestration ──────────────────────────
+    (async () => {
+      try {
+        const contextRaw = typeof window !== "undefined" ? sessionStorage.getItem("satquery_analysis_context") : null;
+        const ctx: { query?: string; inputMode?: string } | null = contextRaw
+          ? JSON.parse(contextRaw)
+          : null;
+
         const primaryB64 =
           (await getItemIDB("satquery_primary_b64")) ||
           sessionStorage.getItem("satquery_primary_b64");
 
-        if (!primaryB64 || !ctx?.query) return;
+        if (!primaryB64 || !ctx?.query) {
+          // If we already have a previous analysis result cached, navigate directly to it
+          if (sessionStorage.getItem("satquery_last_result")) {
+            completeAndNavigate("last");
+            return;
+          }
+          throw new Error("No imagery or query found in session. Please return to the Analysis Console and upload an image.");
+        }
 
         const primaryMime =
           (await getItemIDB("satquery_primary_mime")) ||
@@ -115,7 +149,6 @@ function ProcessingInner() {
           headers,
           body: form,
         });
-
 
         if (!res.ok) {
           const errData = await res
@@ -166,58 +199,21 @@ function ProcessingInner() {
           JSON.stringify(mappedLean)
         );
         finalResultId = mapped.id;
-        apiCompletedRef.current = true;
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("satquery_history_updated"));
         }
-      } catch (err) {
 
+        completeAndNavigate(finalResultId);
+      } catch (err) {
+        clearInterval(ticker);
         const msg = err instanceof Error ? err.message : "Analysis failed";
         setError(msg);
-        apiCompletedRef.current = true;
       }
     })();
 
-    // ── Timeline animation ───────────────────────────────────
-    const advance = () => {
-      if (idx >= PROCESSING_STEPS.length) {
-        setTimeout(() => {
-          router.push(`/results?id=${finalResultId}`);
-        }, 400);
-        return;
-      }
-
-      setCurrentIndex(idx);
-      setSteps((prev) =>
-        prev.map((s, i) => ({
-          ...s,
-          status: i < idx ? "done" : i === idx ? "active" : "pending",
-        }))
-      );
-
-      if (idx === 2)
-        setTimeout(
-          () => setTaskType((prev) => prev ?? mockResult.taskType),
-          300
-        );
-      if (idx === 3) setTimeout(() => setShowExecution(true), 250);
-
-      timerRef.current = setTimeout(() => {
-        setSteps((prev) =>
-          prev.map((s, i) => ({
-            ...s,
-            status: i <= idx ? "done" : "pending",
-          }))
-        );
-        idx++;
-        advance();
-      }, PROCESSING_STEPS[idx].durationMs);
-    };
-
-    timerRef.current = setTimeout(advance, 150);
-
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      isCancelled = true;
+      clearInterval(ticker);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -259,8 +255,14 @@ function ProcessingInner() {
 
       {/* Error Banner */}
       {error && (
-        <div className="px-4 py-2 bg-[#2A1A1A] border-b border-[#A66B6B]/40 text-xs text-[#C96D5D] font-mono">
-          ⚠ Analysis notice: {error}
+        <div className="px-4 py-2 bg-[#2A1A1A] border-b border-[#A66B6B]/40 text-xs text-[#C96D5D] font-mono flex items-center justify-between">
+          <span>⚠ Analysis notice: {error}</span>
+          <button
+            onClick={() => router.push(`/analysis?mode=${inputMode}`)}
+            className="px-2.5 py-1 bg-[#A66B6B]/20 hover:bg-[#A66B6B]/30 border border-[#A66B6B]/40 text-[#D7D9D9] rounded-[2px] text-[11px]"
+          >
+            Return to Console
+          </button>
         </div>
       )}
 

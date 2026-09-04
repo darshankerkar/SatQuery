@@ -20,9 +20,11 @@ logger = logging.getLogger(__name__)
 _NON_SATELLITE_CLASSES = {
     # Documents, UI, Posters, Paper, Graphics
     "web site", "menu", "comic book", "crossword puzzle", "book jacket", "envelope", "packet", "paper towel", "scoreboard",
+    "street sign", "traffic light",
     # Domestic animals / pets
-    "tabby", "tiger cat", "Egyptian cat", "Persian cat", "Siamese cat", "cougar", "lynx", "leopard", "snow leopard", "jaguar", "lion", "cheetah",
+    "tabby", "tiger cat", "Egyptian cat", "Persian cat", "Siamese cat",
     "Chihuahua", "golden retriever", "Labrador retriever", "German shepherd", "pug", "Rottweiler", "beagle", "boxer", "bulldog",
+    "poodle", "toy poodle", "miniature poodle", "standard poodle", "Maltese dog", "Pomeranian", "chow",
     # Indoor/Office items & Electronics
     "notebook", "laptop", "desktop computer", "desk", "mouse", "computer keyboard", "typewriter keyboard", "monitor",
     "cellular telephone", "hand-held computer", "iPod", "remote control", "television", "radio", "tape player", "CD player",
@@ -31,10 +33,12 @@ _NON_SATELLITE_CLASSES = {
     # Everyday ground objects & apparel
     "suit", "jersey", "jean", "sweatshirt", "trench coat", "kimono", "pajama", "running shoe", "sandal", "sock", "sunglasses", "sunglass",
     "wallet", "purse", "umbrella", "backpack", "shopping basket", "shopping cart", "pillow", "quilt",
+    # Food & closeups
+    "pizza", "cheeseburger", "hotdog", "ice cream", "bagel", "pretzel", "plate",
 }
 
-# ImageNet animal/pet index ranges (0..397)
-_PET_AND_ANIMAL_INDICES = set(range(0, 398))
+# Specific domestic dog & cat index ranges (151..285 are domestic dog breeds, 281..285 are cats)
+_DOMESTIC_PET_INDICES = set(range(151, 286))
 
 # Texture proxy classes that ImageNet frequently assigns to overhead satellite patterns
 _SATELLITE_TEXTURE_PROXIES = {
@@ -71,18 +75,55 @@ class ResNet18Validator:
 
     def _decode_image(self, b64_str: str) -> Optional[Image.Image]:
         try:
+            if "," in b64_str:
+                b64_str = b64_str.split(",", 1)[1]
             raw = base64.b64decode(b64_str)
-            img = Image.open(io.BytesIO(raw)).convert("RGB")
-            return img
+            try:
+                img = Image.open(io.BytesIO(raw))
+            except Exception:
+                img = None
+
+            if img is None:
+                # Attempt decoding via tifffile (handles multi-band and float32 GeoTIFFs)
+                import tifffile
+                import numpy as np
+                arr = tifffile.imread(io.BytesIO(raw))
+                if arr.ndim == 3 and arr.shape[2] >= 3:
+                    arr = arr[:, :, :3]
+                elif arr.ndim == 3 and arr.shape[2] < 3:
+                    arr = arr[:, :, 0]
+                p2, p98 = np.percentile(arr, (2, 98))
+                if p98 > p2:
+                    norm = np.clip((arr - p2) / (p98 - p2) * 255.0, 0, 255).astype(np.uint8)
+                else:
+                    norm = np.clip(arr, 0, 255).astype(np.uint8)
+                if norm.ndim == 2:
+                    return Image.fromarray(norm).convert("RGB")
+                return Image.fromarray(norm)
+
+            if img.mode in ("I;16", "I", "F", "I;16L", "I;16B"):
+                import numpy as np
+                arr = np.array(img, dtype=np.float32)
+                p2, p98 = np.percentile(arr, (2, 98))
+                if p98 > p2:
+                    norm = np.clip((arr - p2) / (p98 - p2) * 255.0, 0, 255).astype(np.uint8)
+                else:
+                    norm = np.clip(arr, 0, 255).astype(np.uint8)
+                return Image.fromarray(norm).convert("RGB")
+            return img.convert("RGB")
         except Exception as e:
             logger.warning("Failed to decode base64 image: %s", e)
             return None
+
 
     def classify_pil(self, img: Image.Image) -> Tuple[bool, float, str, Optional[str]]:
         """
         Classify a PIL image.
         Returns: (is_satellite: bool, confidence: float, predicted_category: str, rejection_reason: Optional[str])
         """
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+
         batch = self.preprocess(img).unsqueeze(0).to(self.device)
         with torch.no_grad():
             logits = self.model(batch)
@@ -96,16 +137,16 @@ class ResNet18Validator:
             non_sat_score = 0.0
             for p, idx in zip(top5_p, top5_idx):
                 cat_name = self.categories[idx.item()]
-                if (cat_name in _NON_SATELLITE_CLASSES or idx.item() in _PET_AND_ANIMAL_INDICES):
+                if cat_name in _NON_SATELLITE_CLASSES or idx.item() in _DOMESTIC_PET_INDICES:
                     if cat_name in _SATELLITE_TEXTURE_PROXIES:
                         continue
                     non_sat_score += p.item()
 
             # Evaluation criteria:
-            # 1. Direct match on non-satellite domain (posters, websites, office photos, domestic pets, documents)
-            if (top1_cat in _NON_SATELLITE_CLASSES or (top1_idx.item() in _PET_AND_ANIMAL_INDICES and top1_cat not in _SATELLITE_TEXTURE_PROXIES)):
-                if top1_prob_val >= 0.20:
-                    confidence = round(top1_prob_val * 100, 1)
+            # Direct match on explicitly non-satellite domain (posters, websites, office photos, domestic pets, documents)
+            if top1_cat in _NON_SATELLITE_CLASSES or (top1_idx.item() in _DOMESTIC_PET_INDICES and top1_cat not in _SATELLITE_TEXTURE_PROXIES):
+                if top1_prob_val >= 0.08 or non_sat_score >= 0.20:
+                    confidence = round(max(top1_prob_val, non_sat_score) * 100, 1)
                     reason = (
                         f"The uploaded image does not appear to be satellite or remote-sensing imagery "
                         f"(detected non-satellite subject: '{top1_cat}' with {confidence}% confidence). "

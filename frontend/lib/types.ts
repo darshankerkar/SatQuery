@@ -116,7 +116,15 @@ export interface AnalysisEvidence {
   maskColor?: string;
   changeAreaKm2?: number;
   totalChangePercentage?: number;
+  lulcClasses?: Array<{
+    class: string;
+    color: string;
+    percentage: number;
+    code?: number;
+  }>;
+  lulcMaskUrl?: string;
 }
+
 
 export interface ExecutionNode {
   model: ModelId;

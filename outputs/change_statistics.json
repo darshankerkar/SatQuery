@@ -1,0 +1,10 @@
+{
+  "total_pixels": 65536,
+  "changed_pixels": 12670,
+  "unchanged_pixels": 52866,
+  "changed_percentage": 19.33,
+  "pixel_resolution_m": 0.5,
+  "changed_area_m2": 3167.5,
+  "changed_area_hectares": 0.3167,
+  "mean_change_confidence": 0.9195
+}

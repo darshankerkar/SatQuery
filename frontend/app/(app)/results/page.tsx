@@ -138,17 +138,32 @@ function ResultsInner() {
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
-                <span className="text-[10px] text-[#696E71] uppercase tracking-wider block">
-                  Change Regions
-                </span>
-                <span className="text-base font-semibold text-[#C96D5D]">
-                  {result.evidence.changeAreaKm2 ? `${result.evidence.changeAreaKm2} km²` : "12 sectors"}
-                </span>
-                <span className="text-[10px] text-[#92979A] block">
-                  +{result.evidence.totalChangePercentage ?? 18.4}% density shift
-                </span>
-              </div>
+              {result.inputMode === "optical-sar" ? (
+                <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
+                  <span className="text-[10px] text-[#696E71] uppercase tracking-wider block">
+                    TerraMind LULC Regimes
+                  </span>
+                  <span className="text-base font-semibold text-[#06b6d4]">
+                    {result.evidence.lulcClasses?.length ? `${result.evidence.lulcClasses.length} Identified` : "Cross-Modal"}
+                  </span>
+                  <span className="text-[10px] text-[#92979A] block truncate">
+                    {result.evidence.lulcClasses?.[0] ? `Dominant: ${result.evidence.lulcClasses[0].percentage}% ${result.evidence.lulcClasses[0].class}` : "Sentinel-1/2 Fused"}
+                  </span>
+                </div>
+              ) : (
+                <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
+                  <span className="text-[10px] text-[#696E71] uppercase tracking-wider block">
+                    Change Regions
+                  </span>
+                  <span className="text-base font-semibold text-[#C96D5D]">
+                    {result.evidence.changeAreaKm2 ? `${result.evidence.changeAreaKm2} km²` : "Temporal Shift"}
+                  </span>
+                  <span className="text-[10px] text-[#92979A] block">
+                    +{result.evidence.totalChangePercentage ?? 0}% density shift
+                  </span>
+                </div>
+              )}
+
 
               <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
                 <span className="text-[10px] text-[#696E71] uppercase tracking-wider block">

@@ -200,7 +200,15 @@ export interface BackendAnalysisResult {
     change_map: string | null;
     change_area_km2: number | null;
     total_change_pct: number | null;
+    change_mask_url?: string | null;
+    lulc_classes?: Array<{
+      class: string;
+      color: string;
+      percentage: number;
+      code?: number;
+    }>;
   };
+
   execution_summary: string[];
   fallback_used: boolean;
   fallback_type: string | null;
@@ -314,7 +322,10 @@ export function mapBackendToAnalysisResult(
       })),
       changeAreaKm2: raw.visual_evidence.change_area_km2 ?? undefined,
       totalChangePercentage: raw.visual_evidence.total_change_pct ?? undefined,
+      lulcClasses: raw.visual_evidence.lulc_classes ?? undefined,
+      lulcMaskUrl: raw.visual_evidence.change_mask_url ?? undefined,
     },
+
     executionTrace: (raw.execution_summary || []).map((step, i) => ({
       id: `step-${i}`,
       label: step,

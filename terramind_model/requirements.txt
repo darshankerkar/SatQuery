@@ -1,0 +1,10 @@
+terratorch
+pystac-client
+planetary-computer
+odc-stac
+rioxarray
+matplotlib
+psutil
+torch
+torchvision
+numpy

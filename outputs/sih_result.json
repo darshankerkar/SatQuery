@@ -1,0 +1,20 @@
+{
+  "task": "change_detection",
+  "model": "ChangeFormerV6",
+  "primary_source": "Official Author Implementation (Bandara & Patel, IGARSS 2022)",
+  "dataset_baseline": "LEVIR-CD",
+  "sample_pair": "test_77_0512_0256.png",
+  "changed_percentage": 19.33,
+  "changed_area_m2": 3167.5,
+  "changed_area_hectares": 0.3167,
+  "mean_confidence": 0.9195,
+  "artifacts": {
+    "mask": "changeformer/outputs/demo\\change_mask.png",
+    "overlay": "changeformer/outputs/demo\\change_overlay.png"
+  },
+  "performance": {
+    "device": "cpu",
+    "inference_time_ms": 393.85,
+    "model_load_time_s": 0.67
+  }
+}
