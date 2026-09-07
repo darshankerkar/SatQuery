@@ -37,7 +37,7 @@ pip-log.txt
 pip-delete-this-directory.txt
 
 # ──────────────────────────────────────────────
-# Jupyter / ML artefacts
+# Jupyter / ML artefacts & Model Weights
 # ──────────────────────────────────────────────
 .ipynb_checkpoints/
 *.h5
@@ -46,6 +46,16 @@ pip-delete-this-directory.txt
 *.pth
 *.bin
 *.safetensors
+*.ckpt
+*.tflite
+models/
+*/models/
+.locks/
+blobs/
+snapshots/
+*.db
+*.sqlite
+*.sqlite3
 
 # ──────────────────────────────────────────────
 # OS / Editor

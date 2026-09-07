@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import json
 import logging
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 import certifi
 from dotenv import load_dotenv
@@ -50,7 +50,7 @@ os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
 # ─────────────────────────────────────────────────────────────
 # Groq Client (Text NLP — fast task routing & answer generation)
 # ─────────────────────────────────────────────────────────────
-_GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+_GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 _VALID_TASKS = list(TASK_TO_MODEL.keys())
 
 

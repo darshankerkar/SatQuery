@@ -441,18 +441,18 @@ def save_analysis_record(
     with get_db_connection() as conn:
         cursor = conn.cursor()
 
-        # Check for immediate duplicate submissions within 5 seconds
+        # Check for immediate duplicate submissions within 15 seconds or matching query
         cursor.execute("""
             SELECT id, created_at FROM analyses 
-            WHERE user_id = ? AND query = ? AND input_mode = ?
+            WHERE user_id = ? AND query = ?
             ORDER BY created_at DESC LIMIT 1
-        """, (user_id, query, input_mode))
+        """, (user_id, query))
         last_rec = cursor.fetchone()
         if last_rec and last_rec["created_at"]:
             try:
                 last_time = datetime.fromisoformat(last_rec["created_at"])
                 diff_seconds = (datetime.now(timezone.utc) - last_time).total_seconds()
-                if diff_seconds < 4.0:
+                if diff_seconds < 15.0:
                     logger.info("Debouncing duplicate analysis save for user %s (diff=%.2fs)", user_id, diff_seconds)
                     existing = get_analysis_by_id(last_rec["id"])
                     if existing:

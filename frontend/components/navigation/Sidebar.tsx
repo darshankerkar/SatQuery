@@ -220,17 +220,6 @@ export function Sidebar() {
           {/* Main Links */}
           <div className="space-y-1">
             <Link
-              href="/"
-              onClick={() => setMobileOpen(false)}
-              className={cn(
-                "flex items-center gap-2.5 px-2.5 py-1.5 rounded-[2px] text-xs transition-colors",
-                pathname === "/" ? "bg-[#1D2023] text-[#A8B8A5] font-semibold" : "text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#17191C]"
-              )}
-            >
-              <SatQueryLogo size={14} />
-              <span>Home</span>
-            </Link>
-            <Link
               href="/analysis"
               onClick={() => setMobileOpen(false)}
               className={cn(
@@ -426,15 +415,9 @@ export function Sidebar() {
             )}
             <nav className="space-y-0.5">
               <NavItem
-                href="/"
-                icon={SatQueryLogo}
-                label="Home"
-                collapsed={collapsed}
-              />
-              <NavItem
                 href="/analysis"
                 icon={Layers}
-                label="Analysis Console"
+                label="Analysis Copilot"
                 collapsed={collapsed}
               />
               {isAdmin && (
