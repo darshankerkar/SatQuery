@@ -1,11 +1,11 @@
-# SatQuery AI — Interactive Multimodal Remote Sensing Assistant
+# SatQuery AI - Interactive Multimodal Remote Sensing Assistant
 
-**SIH26167** — *An Interactive Vision-Language Assistant for Multimodal Remote Sensing Image Analysis through Text Queries.*  
+**SIH26167** - *An Interactive Vision-Language Assistant for Multimodal Remote Sensing Image Analysis through Text Queries.*  
 Developed for the **Smart India Hackathon 2026** under the **ISRO / Space Applications Centre (SAC)** problem statement.
 
 ---
 
-## 🛰️ 1. Project Overview
+## 1. Project Overview
 
 Satellite imagery is vital for agriculture, disaster management, urban planning, water resources, and infrastructure surveillance. However, existing remote-sensing AI systems are often siloed: one tool performs classification, another detects objects, another detects changes, and another processes SAR radar data.
 
@@ -14,7 +14,7 @@ Users interact with a single intuitive workstation, upload single or paired sate
 
 ---
 
-## 🧠 2. System Architecture & Workflow
+## 2. System Architecture & Workflow
 
 ```
                                 USER / FRONTEND
@@ -59,7 +59,7 @@ Users interact with a single intuitive workstation, upload single or paired sate
 
 ---
 
-## 🤖 3. Specialist Remote Sensing Models
+## 3. Specialist Remote Sensing Models
 
 SatQuery AI integrates 4 specialized neural architectures into a cohesive system:
 
@@ -72,7 +72,7 @@ SatQuery AI integrates 4 specialized neural architectures into a cohesive system
 
 ---
 
-## 💻 4. Repository Structure
+## 4. Repository Structure
 
 ```
 SatQuery/
@@ -103,7 +103,7 @@ SatQuery/
 
 ---
 
-## 🚀 5. Getting Started
+## 5. Getting Started
 
 ### Prerequisites
 - Python 3.10+
@@ -139,7 +139,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ---
 
-## 📡 6. API Contract (`POST /api/analyze`)
+## 6. API Contract (`POST /api/analyze`)
 
 The backend accepts `multipart/form-data`:
 
@@ -180,7 +180,7 @@ The backend accepts `multipart/form-data`:
 
 ---
 
-## 📜 7. License & Attribution
+## 7. License & Attribution
 
 - Built as part of **Smart India Hackathon 2026** (Problem Statement: **26167**).
 - ChangeFormer is based on research by *Bandara & Patel (IEEE IGARSS 2022)*.
