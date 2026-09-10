@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import {
   Plus,
   Cpu,
@@ -32,6 +32,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentResultId = searchParams.get("id");
+  const router = useRouter();
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -300,6 +301,7 @@ export function Sidebar() {
                 onClick={async () => {
                   await logout();
                   setMobileOpen(false);
+                  router.push('/');
                 }}
                 className="p-1.5 text-[#92979A] hover:text-[#A66B6B] transition-colors rounded-[2px] cursor-pointer"
                 title="Sign Out"
@@ -508,7 +510,7 @@ export function Sidebar() {
                 <Tooltip>
                   <TooltipTrigger render={<div className="flex justify-center w-full" />}>
                     <button
-                      onClick={() => logout()}
+                      onClick={async () => { await logout(); router.push('/'); }}
                       className="p-1 text-[#696E71] hover:text-[#A66B6B] hover:bg-[#1D2023] rounded-[2px] transition-colors cursor-pointer"
                       title="Sign Out"
                     >
@@ -539,7 +541,7 @@ export function Sidebar() {
                   </span>
                 </div>
                 <button
-                  onClick={() => logout()}
+                  onClick={async () => { await logout(); router.push('/'); }}
                   className="flex items-center justify-center gap-1.5 w-full py-1 text-[11px] text-[#92979A] hover:text-[#A66B6B] hover:bg-[#101214] rounded-[2px] transition-colors cursor-pointer border border-transparent hover:border-[#A66B6B]/30"
                 >
                   <LogOut size={11} />

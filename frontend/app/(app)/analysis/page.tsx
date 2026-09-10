@@ -7,9 +7,7 @@ import {
   ImagePlus,
   X,
   FileCode2,
-  Sparkles,
   Layers,
-  Sparkle,
 } from "lucide-react";
 import { SatQueryLogo } from "@/components/ui/SatQueryLogo";
 import { setItemIDB, removeItemIDB } from "@/lib/idb";
@@ -63,6 +61,50 @@ export default function AnalysisChatPage() {
       format: ext,
     };
   };
+
+  // Handle clipboard paste (Ctrl+V) for images anywhere on page or in textarea
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      const imageFiles: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith("image/")) {
+          const file = items[i].getAsFile();
+          if (file) {
+            // Generate a readable name if pasted from clipboard
+            const fileName = file.name || `Pasted_Raster_${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+            const namedFile = new File([file], fileName, { type: file.type });
+            imageFiles.push(namedFile);
+          }
+        }
+      }
+
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        setPrimaryImage((prevPrimary) => {
+          if (!prevPrimary) {
+            if (imageFiles.length > 1) {
+              setSecondaryImage(processFileToStaged(imageFiles[1]));
+            }
+            return processFileToStaged(imageFiles[0]);
+          } else {
+            setSecondaryImage((prevSec) => {
+              if (!prevSec) {
+                return processFileToStaged(imageFiles[0]);
+              }
+              return prevSec;
+            });
+            return prevPrimary;
+          }
+        });
+      }
+    };
+
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, []);
 
   const handleGlobalDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -164,64 +206,39 @@ export default function AnalysisChatPage() {
         </div>
       )}
 
-      {/* Sleek Minimal Header */}
-      <header className="flex items-center justify-between px-4 sm:px-6 h-12 border-b border-[#24272B] bg-[#141618]/90 backdrop-blur-md shrink-0 z-20">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-sm bg-[#1D2023] border border-[#303438] flex items-center justify-center text-[#A8B8A5] shadow-inner">
-            <SatQueryLogo variant="mark" size={18} />
-          </div>
-          <span className="text-xs font-semibold tracking-wide text-[#E1E3E4]">
-            SatQuery Copilot
-          </span>
-          <span className="text-[9px] font-mono px-2 py-0.5 rounded-[3px] bg-[#1A261A] text-[#7E9A72] border border-[#7E9A72]/30">
-            AUTO-ROUTING AI
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 text-[10px] font-mono text-[#7E9A72]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#7E9A72] animate-pulse" />
-          <span className="hidden sm:inline">MULTIMODAL RS ENGINES ONLINE</span>
-        </div>
-      </header>
-
       {/* Main ChatGPT-style Conversation / Staging Stage */}
       <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 flex flex-col justify-between max-w-4xl w-full mx-auto">
         
         {/* Center Stage / Greeting */}
-        <div className="flex-1 flex flex-col items-center justify-center my-auto text-center space-y-6 max-w-xl mx-auto py-4">
-          <div className="relative">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-b from-[#1E2328] to-[#14171A] border border-[#303438] flex items-center justify-center shadow-lg">
-              <SatQueryLogo variant="mark" size={36} />
-            </div>
-            <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-[#101214] border border-[#303438] flex items-center justify-center text-[#7E9A72]">
-              <Sparkles size={11} />
-            </div>
+        <div className="flex-1 flex flex-col items-center justify-center my-auto text-center space-y-5 max-w-xl mx-auto py-2">
+          <div className="flex items-center justify-center select-none">
+            <SatQueryLogo variant="mark" size={170} priority />
           </div>
 
           <div className="space-y-1.5">
             <h1 className="text-xl sm:text-2xl font-semibold text-[#EDEDED] tracking-tight">
               What satellite insight would you like to uncover?
             </h1>
-            <p className="text-xs sm:text-sm text-[#8E9498] leading-relaxed">
-              Upload primary satellite imagery, attach a second raster if comparing or fusing sensors, and ask in plain language.
-            </p>
+
           </div>
 
-          {/* Quick Suggested Prompts Pills */}
-          <div className="flex flex-wrap justify-center gap-2 pt-2">
-            {SUGGESTIONS.map((sug, i) => (
-              <button
-                key={i}
-                onClick={() => {
-                  setQuery(sug);
-                  textareaRef.current?.focus();
-                }}
-                className="text-[11px] px-3 py-1.5 rounded-xl bg-[#17191C] border border-[#2B2F33] hover:border-[#454C52] text-[#9EA3A6] hover:text-[#EDEDED] transition-colors text-left"
-              >
-                &ldquo;{sug}&rdquo;
-              </button>
-            ))}
-          </div>
+          {/* Quick Suggested Prompts Pills (Hidden once user types) */}
+          {!query.trim() && (
+            <div className="flex flex-wrap justify-center gap-2 pt-2 transition-all duration-200">
+              {SUGGESTIONS.map((sug, i) => (
+                <button
+                  key={i}
+                  onClick={() => {
+                    setQuery(sug);
+                    textareaRef.current?.focus();
+                  }}
+                  className="text-[11px] px-3 py-1.5 rounded-xl bg-[#17191C] border border-[#2B2F33] hover:border-[#454C52] text-[#9EA3A6] hover:text-[#EDEDED] transition-colors text-left"
+                >
+                  &ldquo;{sug}&rdquo;
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* ─────────────────────────────────────────────────────────────
@@ -232,20 +249,7 @@ export default function AnalysisChatPage() {
           {/* Staged Imagery Tray inside / above the Composer */}
           <div className="space-y-2">
             
-            {/* When no primary raster uploaded: Distinct indicator */}
-            {!primaryImage && (
-              <div className="flex items-center justify-between px-3 py-2 rounded-md bg-[#181B1E]/90 border border-[#2F343A] text-xs">
-                <div className="flex items-center gap-2 text-[#A8B8A5]">
-                  <ImagePlus size={15} />
-                  <span className="font-medium text-[#D7D9D9]">
-                    Primary Satellite Raster Required
-                  </span>
-                </div>
-                <span className="text-[10px] font-mono text-[#7B8185]">
-                  GeoTIFF · JPEG · PNG · WebP · JP2
-                </span>
-              </div>
-            )}
+
 
             {/* Dual Staged Raster Upload Slots (Primary Required + Secondary Optional) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -415,6 +419,7 @@ export default function AnalysisChatPage() {
                   <ImagePlus size={13} />
                   <span>{primaryImage && !secondaryImage ? "Attach Second Image (Optional)" : "Attach Image"}</span>
                 </button>
+                <span className="text-[10px] font-mono text-[#4D5257] hidden sm:inline">GeoTIFF · JPEG · PNG · WebP · JP2</span>
               </div>
 
               {/* Submit Button (ChatGPT Style Round Icon) */}

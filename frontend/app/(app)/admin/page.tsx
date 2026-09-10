@@ -170,11 +170,8 @@ export default function AdminDashboardPage() {
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#101214] font-sans">
       {/* Top Header */}
-      <div className="flex items-center justify-between px-4 h-11 border-b border-[#303438] bg-[#17191C] shrink-0 text-xs">
+      <div className="flex items-center justify-between px-4 h-11 bg-[#17191C] shrink-0 text-xs">
         <div className="flex items-center gap-2">
-          <div className="flex items-center justify-center w-6 h-6 rounded-[2px] bg-[#1D2023] border border-[#7E9A72]/40 text-[#7E9A72]">
-            <ShieldCheck size={13} />
-          </div>
           <span className="font-semibold uppercase tracking-wider text-[#D7D9D9]">
             Admin Security &amp; Platform Console
           </span>

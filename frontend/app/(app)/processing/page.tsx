@@ -223,25 +223,10 @@ function ProcessingInner() {
 
   return (
     <div className="flex flex-col h-full overflow-hidden bg-[#101214]">
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 h-11 border-b border-[#303438] bg-[#17191C] shrink-0 text-xs">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center justify-center w-6 h-6 rounded-[2px] bg-[#1D2023] border border-[#303438] text-[#A8B8A5] shrink-0">
-            <SatQueryLogo variant="mark" size={16} />
-          </div>
-          <span className="font-semibold uppercase tracking-wider text-[#D7D9D9] shrink-0">
-            Gemini Vision · Groq NLP
-          </span>
-          {queryLabel && (
-            <span className="text-[11px] text-[#696E71] font-mono truncate ml-1">
-              &ldquo;{queryLabel}&rdquo;
-            </span>
-          )}
-        </div>
-
-        {/* Progress Bar */}
+      {/* Progress Bar (Minimal Top Indicator) */}
+      <div className="flex items-center justify-end px-4 h-8 bg-[#101214] shrink-0 text-xs">
         <div className="flex items-center gap-2 shrink-0">
-          <div className="h-1.5 w-28 bg-[#101214] rounded-[2px] overflow-hidden border border-[#303438]">
+          <div className="h-1.5 w-28 bg-[#17191C] rounded-[2px] overflow-hidden border border-[#303438]">
             <div
               className="h-full bg-[#A8B8A5] transition-all duration-300"
               style={{ width: `${(progress / totalSteps) * 100}%` }}

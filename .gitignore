@@ -43,6 +43,7 @@ pip-delete-this-directory.txt
 *.h5
 *.onnx
 *.pt
+
 *.pth
 *.bin
 *.safetensors

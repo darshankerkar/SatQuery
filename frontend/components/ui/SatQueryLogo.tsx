@@ -15,9 +15,7 @@ interface SatQueryLogoProps {
 
 /**
  * SatQuery AI Official Brand Logo
- * Uses the official provided satellite intelligence brand artwork:
- * - Full horizontal lockup (emblem + SATQUERY AI + subtitle)
- * - Circular emblem mark (satellite orbiting Earth within Q badge)
+ * Uses the Logo.png from /public/logo/Logo.png (or /logo.png)
  */
 export function SatQueryLogo({
   size = 24,
@@ -28,14 +26,13 @@ export function SatQueryLogo({
   priority = false,
 }: SatQueryLogoProps) {
   if (variant === "full") {
-    // New horizontal logo aspect ratio is 805 : 175 (~4.60 : 1)
     const logoHeight = height || (size ? size : 36);
     const logoWidth = width || Math.round(logoHeight * 4.60);
 
     return (
       <div className={cn("inline-flex items-center shrink-0 select-none", className)}>
         <Image
-          src="/logo/satquery-ai-logo.png"
+          src="/logo/Logo.png"
           alt="SatQuery AI - Satellite Images Observation Platform"
           width={logoWidth * 2}
           height={logoHeight * 2}
@@ -47,13 +44,13 @@ export function SatQueryLogo({
     );
   }
 
-  // Circular emblem mark (1:1 ratio)
+  // Circular emblem mark / logo
   const markSize = width || height || size || 24;
 
   return (
     <div className={cn("inline-flex items-center justify-center shrink-0 select-none", className)}>
       <Image
-        src="/logo/satquery-logo-mark.png"
+        src="/logo/Logo.png"
         alt="SatQuery AI Emblem"
         width={markSize * 2}
         height={markSize * 2}
