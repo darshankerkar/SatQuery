@@ -6,7 +6,6 @@ import type { ModelId } from "@/lib/types";
 const MODEL_META: Record<ModelId, { label: string }> = {
   vqa: { label: "Visual QA" },
   captioning: { label: "Captioning" },
-  grounding: { label: "Grounding" },
   "change-detection": { label: "Change Detection" },
   "optical-sar-fusion": { label: "Optical-SAR" },
 };

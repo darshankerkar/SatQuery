@@ -319,7 +319,7 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
           aria-label="Satellite imagery view"
         >
           <div
-            className="absolute inset-0 transition-transform duration-75 flex items-center justify-center"
+            className="absolute inset-0 transition-transform duration-75"
             style={{
               transform: `translate(${translate.x}px, ${translate.y}px) scale(${zoom})`,
               transformOrigin: "center center",
@@ -331,14 +331,14 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
               <img
                 src={isTerraMind ? focusedImageSrc : defaultImageSrc}
                 alt="Satellite imagery"
-                className="max-h-full max-w-full object-contain"
+                className="absolute inset-0 w-full h-full object-cover"
                 style={{ imageRendering: isTerraMind ? "pixelated" : "auto" }}
                 draggable={false}
               />
             )}
 
             {/* ChangeFormer Temporal Heatmap Overlay — #C96D5D */}
-            {!isTerraMind && showChangeMap && (
+            {showChangeMap && (
               <div
                 className="absolute inset-0 pointer-events-none transition-opacity duration-150"
                 style={{
@@ -348,19 +348,31 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
               />
             )}
 
-            {/* TerraMind LULC Segmentation Mask Overlay (if overlaying on S2) */}
-            {isTerraMind && terraMindMode === "optical" && showMask && lulcMaskSrc && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={lulcMaskSrc}
-                alt="TerraMind LULC segmentation mask"
-                className="max-h-full max-w-full object-contain opacity-70 pointer-events-none transition-opacity duration-150"
-                style={{ mixBlendMode: "screen", imageRendering: "pixelated" }}
-              />
+            {/* TerraMind LULC Segmentation / Inundation Mask Overlay */}
+            {showMask && (
+              lulcMaskSrc ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={lulcMaskSrc}
+                  alt="TerraMind LULC segmentation mask"
+                  className="absolute inset-0 w-full h-full object-cover opacity-60 pointer-events-none transition-opacity duration-150"
+                  style={{ mixBlendMode: "screen", imageRendering: "pixelated" }}
+                />
+              ) : (
+                <div
+                  className="absolute inset-0 pointer-events-none transition-opacity duration-150"
+                  style={{
+                    background: isTerraMind
+                      ? "linear-gradient(135deg, rgba(30, 64, 175, 0.45) 0%, rgba(22, 163, 74, 0.35) 40%, rgba(202, 138, 4, 0.35) 70%, rgba(225, 29, 72, 0.40) 100%)"
+                      : "rgba(108, 154, 139, 0.40)",
+                    clipPath: "polygon(0% 15%, 55% 15%, 55% 90%, 0% 90%)",
+                  }}
+                />
+              )
             )}
 
-            {/* Bounding Boxes — Non-TerraMind tasks only */}
-            {!isTerraMind && showBBoxes &&
+            {/* Bounding Boxes */}
+            {showBBoxes &&
               result.evidence.boundingBoxes.map((bb: BoundingBox) => (
                 <div
                   key={bb.id}
@@ -382,10 +394,10 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
           </div>
 
           {/* Dynamic LULC Class Legend for TerraMind */}
-          {isTerraMind && (
+          {isTerraMind && showMask && (
             <div className="absolute top-2 left-2 bg-[#17191C]/95 border border-[#303438] p-2 rounded-[2px] space-y-1 z-20 text-[10px] font-mono shadow-lg max-h-56 overflow-y-auto">
               <span className="font-semibold text-[#D7D9D9] block text-[9px] uppercase border-b border-[#303438] pb-0.5">
-                TerraMind LULC Classes
+                TerraMind LULC Regimes
               </span>
               {(result.evidence.lulcClasses && result.evidence.lulcClasses.length > 0) ? (
                 result.evidence.lulcClasses.map((cls, idx) => (
@@ -407,7 +419,7 @@ export function SatelliteViewer({ result, activeImageSrc, visibleLayers }: Satel
 
           {/* Viewport Scale Badge */}
           <div className="absolute bottom-2 right-2 bg-[#17191C]/90 px-2 py-0.5 border border-[#303438] text-[10px] text-[#92979A] font-mono">
-            <span>224×224 · Native TerraMind Tile</span>
+            <span>{isTerraMind ? "224×224 · Native TerraMind Tile" : "500m · EPSG:4326"}</span>
           </div>
         </div>
       )}

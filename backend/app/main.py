@@ -330,6 +330,34 @@ def admin_toggle_user(user_id: str, admin_user: dict = Depends(get_current_admin
     return toggle_user_active_status(user_id)
 
 
+@app.post("/api/admin/users/create", response_model=UserResponse)
+def admin_create_user(payload: UserRegisterRequest, admin_user: dict = Depends(get_current_admin_user)):
+    """Allow administrators to register new users directly with custom roles and credentials."""
+    if not payload.email or "@" not in payload.email:
+        raise HTTPException(status_code=400, detail="A valid email address is required.")
+    if not payload.username or len(payload.username.strip()) < 3:
+        raise HTTPException(status_code=400, detail="Username must be at least 3 characters long.")
+    if not payload.password or len(payload.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters long.")
+
+    user = create_user(
+        email=payload.email,
+        username=payload.username,
+        plain_password=payload.password,
+        full_name=payload.full_name,
+        role=payload.role or "user",
+    )
+
+    log_activity(
+        action="ADMIN_USER_CREATED",
+        details=f"Admin '{admin_user['username']}' registered new account '{user['username']}' ({user['role']}).",
+        user_id=admin_user["id"],
+        username=admin_user["username"],
+    )
+
+    return user
+
+
 @app.get("/api/admin/recent-uploads")
 def admin_recent_uploads(limit: int = 20, admin_user: dict = Depends(get_current_admin_user)):
     """Retrieve recently uploaded satellite imagery thumbnails with user attribution."""
@@ -493,4 +521,23 @@ async def analyze(
     result.pop("_api_key", None)
 
     return result
+
+
+# ─────────────────────────────────────────────────────────────
+# Bhuvan / NRSC Historical Earth Observation Endpoints
+# ─────────────────────────────────────────────────────────────
+@app.get("/api/bhuvan/historical-imagery")
+async def get_bhuvan_historical_imagery(query: str = "Mumbai Metropolitan Region"):
+    """
+    Search Bhuvan / NRSC satellite data source for historical scenes (5 epochs)
+    for the exact same geographic Area of Interest (AOI).
+    """
+    from app.bhuvan_service import search_bhuvan_historical_scenes
+    try:
+        data = search_bhuvan_historical_scenes(query)
+        return data
+    except Exception as exc:
+        logger.error("Bhuvan historical imagery search failed: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+
 

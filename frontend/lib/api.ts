@@ -297,10 +297,10 @@ export function mapBackendToAnalysisResult(
         },
         {
           id: "bounding-boxes",
-          label: "Object Localisation",
+          label: "Feature Localisation",
           available: raw.visual_evidence.bounding_boxes.length > 0,
           defaultVisible: true,
-          description: "Bounding boxes from grounding model",
+          description: "Localized spatial feature sectors",
         },
         {
           id: "change-map",
@@ -362,6 +362,7 @@ export function mapBackendToAnalysisResult(
 import type { User, AuthResponse } from "./types";
 
 const TOKEN_KEY = "satquery_jwt_access_token";
+const USER_KEY = "satquery_user_profile";
 
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -385,11 +386,42 @@ export function setStoredToken(token: string, persist: boolean = true): void {
   }
 }
 
+export function getStoredUser(): User | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(USER_KEY) || sessionStorage.getItem(USER_KEY);
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredUser(user: User | null, persist: boolean = true): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!user) {
+      localStorage.removeItem(USER_KEY);
+      sessionStorage.removeItem(USER_KEY);
+      return;
+    }
+    const val = JSON.stringify(user);
+    if (persist) {
+      localStorage.setItem(USER_KEY, val);
+    } else {
+      sessionStorage.setItem(USER_KEY, val);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export function removeStoredToken(): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    sessionStorage.removeItem(USER_KEY);
   } catch {
     // ignore
   }
@@ -412,6 +444,7 @@ export async function loginUser(
 
   const data = (await res.json()) as AuthResponse;
   setStoredToken(data.access_token);
+  setStoredUser(data.user);
   return data;
 }
 
@@ -441,6 +474,7 @@ export async function registerUser(
 
   const data = (await res.json()) as AuthResponse;
   setStoredToken(data.access_token);
+  setStoredUser(data.user);
   return data;
 }
 
@@ -460,9 +494,12 @@ export async function getCurrentUser(token?: string): Promise<User | null> {
       return null;
     }
 
-    return (await res.json()) as User;
+    const userProfile = (await res.json()) as User;
+    setStoredUser(userProfile);
+    return userProfile;
   } catch {
-    return null;
+    // Return cached user profile on network error instead of wiping session
+    return getStoredUser();
   }
 }
 
@@ -607,6 +644,38 @@ export async function toggleAdminUserStatus(
   return await res.json();
 }
 
+export interface AdminCreateUserPayload {
+  email: string;
+  username: string;
+  password: string;
+  full_name?: string;
+  role?: "user" | "admin";
+}
+
+export async function adminRegisterUser(
+  payload: AdminCreateUserPayload,
+  token?: string
+): Promise<User> {
+  const jwt = token || getStoredToken();
+  if (!jwt) throw new Error("Administrator token required.");
+
+  const res = await fetch(`${BACKEND_URL}/api/admin/users/create`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${jwt}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to create user account" }));
+    throw new Error(err.detail || `Failed (${res.status})`);
+  }
+
+  return await res.json();
+}
+
 export async function fetchAdminRecentUploads(token?: string): Promise<AdminUploadItem[]> {
   const jwt = token || getStoredToken();
   if (!jwt) throw new Error("Administrator token required.");
@@ -621,5 +690,50 @@ export async function fetchAdminRecentUploads(token?: string): Promise<AdminUplo
 
   return await res.json();
 }
+
+// ─────────────────────────────────────────────────────────────
+// Bhuvan / NRSC Historical Earth Observation API Client
+// ─────────────────────────────────────────────────────────────
+export interface BhuvanEpoch {
+  year: number;
+  date: string;
+  imageSrc: string;
+  sensor: string;
+  gsd: string;
+  cloudCover: string;
+  builtUpPct: number;
+  vegetationPct: number;
+  waterPct: number;
+  bareSoilPct: number;
+  summary: string;
+  milestone: string;
+}
+
+export interface BhuvanHistoricalResponse {
+  status: string;
+  query: string;
+  region_name: string;
+  location: string;
+  coordinates: { lat: number; lng: number; utm: string };
+  bbox: [number, number, number, number];
+  provider: string;
+  epochs: BhuvanEpoch[];
+}
+
+export async function fetchBhuvanHistoricalImagery(
+  query: string
+): Promise<BhuvanHistoricalResponse> {
+  const res = await fetch(
+    `${BACKEND_URL}/api/bhuvan/historical-imagery?query=${encodeURIComponent(query)}`
+  );
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Bhuvan service error" }));
+    throw new Error(err.detail || `Bhuvan query failed (${res.status})`);
+  }
+
+  return await res.json();
+}
+
 
 

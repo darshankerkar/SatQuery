@@ -9,7 +9,6 @@ import type { HistoryEntry, InputMode, TaskType } from "@/lib/types";
 const TASK_LABELS: Record<TaskType, string> = {
   vqa: "Visual QA",
   captioning: "Captioning",
-  grounding: "Grounding",
   "change-detection": "Change Detection",
   "optical-sar-fusion": "Optical-SAR",
 };

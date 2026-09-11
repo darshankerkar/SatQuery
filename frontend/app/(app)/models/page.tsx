@@ -26,7 +26,7 @@ export default function ModelsPage() {
           Models &amp; System Architecture
         </span>
         <span className="text-[11px] text-[#696E71]">
-          5 Deployed Vision Engines
+          4 Specialized Remote Sensing Models
         </span>
       </div>
 

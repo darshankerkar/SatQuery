@@ -5,14 +5,12 @@ export type InputMode = "single" | "bitemporal" | "optical-sar";
 export type TaskType =
   | "vqa"
   | "captioning"
-  | "grounding"
   | "change-detection"
   | "optical-sar-fusion";
 
 export type ModelId =
   | "vqa"
   | "captioning"
-  | "grounding"
   | "change-detection"
   | "optical-sar-fusion";
 

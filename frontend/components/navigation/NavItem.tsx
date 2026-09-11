@@ -10,6 +10,7 @@ interface NavItemProps {
   href: string;
   icon: LucideIcon | React.ComponentType<{ size?: number; className?: string }>;
   label: string;
+  badge?: string;
   collapsed?: boolean;
   onClick?: () => void;
 }
@@ -18,6 +19,7 @@ export function NavItem({
   href,
   icon: Icon,
   label,
+  badge,
   collapsed = false,
   onClick,
 }: NavItemProps) {
@@ -29,25 +31,32 @@ export function NavItem({
       href={href}
       onClick={onClick}
       className={cn(
-        "flex items-center gap-2.5 px-2.5 py-2 rounded-[2px] text-xs transition-colors duration-150 outline-none select-none group",
+        "flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] transition-all duration-150 outline-none select-none group",
         isActive
-          ? "bg-[#1D2023] text-[#D7D9D9] font-medium border border-[#303438]"
-          : "text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#17191C] border border-transparent",
-        collapsed && "justify-center px-0 w-full"
+          ? "bg-[#212121] text-white font-medium shadow-xs"
+          : "text-[#b4b4b4] hover:text-white hover:bg-[#212121]/70",
+        collapsed && "justify-center px-0 w-full h-10"
       )}
       aria-current={isActive ? "page" : undefined}
     >
       <Icon
-        size={14}
+        size={18}
         className={cn(
           "flex-shrink-0 transition-colors",
-          isActive ? "text-[#A8B8A5]" : "text-[#696E71] group-hover:text-[#92979A]"
+          isActive ? "text-white" : "text-[#9e9e9e] group-hover:text-white"
         )}
       />
       {!collapsed && (
-        <span className="truncate whitespace-nowrap text-xs leading-none">
-          {label}
-        </span>
+        <div className="flex items-center justify-between flex-1 min-w-0">
+          <span className="truncate whitespace-nowrap leading-none">
+            {label}
+          </span>
+          {badge && (
+            <span className="text-[10px] uppercase font-semibold tracking-wider px-1.5 py-0.5 rounded-full bg-white/10 text-[#a0a0a0] font-mono shrink-0 scale-90">
+              {badge}
+            </span>
+          )}
+        </div>
       )}
     </Link>
   );
@@ -60,7 +69,7 @@ export function NavItem({
         </TooltipTrigger>
         <TooltipContent
           side="right"
-          className="text-xs bg-[#17191C] border-[#303438] text-[#D7D9D9] font-sans px-2.5 py-1"
+          className="text-xs bg-[#212121] border border-white/10 text-white font-sans px-2.5 py-1 rounded-lg shadow-xl"
         >
           {label}
         </TooltipContent>
@@ -70,4 +79,3 @@ export function NavItem({
 
   return content;
 }
-

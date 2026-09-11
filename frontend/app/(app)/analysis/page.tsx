@@ -7,7 +7,6 @@ import {
   ImagePlus,
   X,
   FileCode2,
-  Layers,
 } from "lucide-react";
 import { SatQueryLogo } from "@/components/ui/SatQueryLogo";
 import { setItemIDB, removeItemIDB } from "@/lib/idb";
@@ -50,13 +49,6 @@ export default function AnalysisChatPage() {
       combined.includes("l2a")
     );
   };
-
-  // Automatically select Optical-SAR (TerraMind) if uploaded rasters are Sentinel / SAR / TIF
-  useEffect(() => {
-    if (secondaryImage && isSentinelOrSAR(primaryImage, secondaryImage)) {
-      setDualMode("optical-sar");
-    }
-  }, [primaryImage, secondaryImage]);
 
   // Primary image is required, secondary is optional
   const canSubmit = !!primaryImage && query.trim().length > 0 && !isSubmitting;

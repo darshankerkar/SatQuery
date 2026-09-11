@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 
 JWT_SECRET = os.getenv("JWT_SECRET", "satquery-sih26167-jwt-secret-key-2026-prod-grade")
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_HOURS = 24
+ACCESS_TOKEN_EXPIRE_HOURS = 24 * 30  # 30 days persistent session
 
 # Path for SQLite storage
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "satquery_users.db")
@@ -577,7 +577,7 @@ def get_admin_overview() -> dict:
         # Task Distribution
         cursor.execute("SELECT task, COUNT(*) as count FROM analyses GROUP BY task")
         task_rows = cursor.fetchall()
-        task_dist = {r["task"]: r["count"] for r in task_rows} if task_rows else {"vqa": 0, "change-detection": 0, "grounding": 0, "captioning": 0}
+        task_dist = {r["task"]: r["count"] for r in task_rows} if task_rows else {"vqa": 0, "change-detection": 0, "optical-sar-fusion": 0, "captioning": 0}
 
         # Recent Activity Logs (last 15)
         cursor.execute("""

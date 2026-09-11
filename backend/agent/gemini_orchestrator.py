@@ -15,6 +15,7 @@ The Groq API key is NEVER exposed to the frontend.
 """
 from __future__ import annotations
 
+import base64
 import os
 import json
 import logging
@@ -31,7 +32,6 @@ from models.specialists import (
     run_change_detection,
     run_optical_sar_fusion,
     run_vqa,
-    run_grounding,
 )
 
 load_dotenv()
@@ -44,9 +44,6 @@ logger = logging.getLogger(__name__)
 os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
 
-# ─────────────────────────────────────────────────────────────
-# Groq Client (Text NLP — fast task routing & answer generation)
-# ─────────────────────────────────────────────────────────────
 # ─────────────────────────────────────────────────────────────
 # Groq Client (Text NLP — fast task routing & answer generation)
 # ─────────────────────────────────────────────────────────────
@@ -110,8 +107,7 @@ Available specialist models:
 1. "change-detection": When the user asks about temporal changes, difference between dates, urban expansion, new constructions, deforested areas, or compares two epochs (before/after).
 2. "optical-sar-fusion": When the user inquires about Sentinel-1, Sentinel-2, radar/SAR imagery, backscatter, cloud penetration, flood/water mapping via SAR, multimodal optical-SAR fusion, or TerraMind LULC (land cover) classification.
 3. "captioning": When the user asks for an overall summary, description, caption, or scene overview ("what is this image", "describe the scene", "generate caption").
-4. "grounding": When the user explicitly wants to pinpoint, locate, detect, find, or highlight specific physical targets with bounding boxes ("find ships", "where are the buildings", "locate airplanes").
-5. "vqa": For detailed questions, counts, spatial relations, attribute identification, or general visual question answering ("how many runways are there?", "what is the dominant crop?", "is the water body frozen?").
+4. "vqa": For detailed questions, visual reasoning, counts, spatial relations, target detection/localization, attribute identification, or general visual question answering ("how many runways are there?", "what is the dominant crop?", "is the water body frozen?", "locate ships/buildings").
 
 Respond ONLY with a JSON object:
 {"task": "<task_name>", "reason": "<brief justification>"}"""
@@ -167,8 +163,6 @@ def _determine_specialist_task(query: str, input_mode: str) -> str:
         return "optical-sar-fusion"
     if any(w in q_lower for w in ["change", "difference", "growth", "before", "after", "conversion", "expansion", "timeline", "compare"]):
         return "change-detection"
-    if any(w in q_lower for w in ["identify", "locate", "detect", "find", "where", "bounding", "box", "vessel", "ship", "building", "vehicle", "aircraft", "see", "show", "spot", "highlight", "search", "look for", "localise", "localize"]):
-        return "grounding"
     if any(w in q_lower for w in ["describe", "description", "caption", "captioning", "overview", "summary", "summarize", "explain this scene", "what is in this"]):
         return "captioning"
 
@@ -196,8 +190,6 @@ def _execute_specialist(
         return run_optical_sar_fusion(primary_str, secondary_str, query)
     elif task == "captioning":
         return run_captioning(primary_str)
-    elif task == "grounding":
-        return run_grounding(primary_str, query)
     else:
         return run_vqa(primary_str, query)
 

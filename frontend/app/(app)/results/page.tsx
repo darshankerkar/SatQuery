@@ -8,14 +8,20 @@ import { ResultHeader } from "@/components/results/ResultHeader";
 import { SatelliteViewer } from "@/components/results/SatelliteViewer";
 import { LayerControls } from "@/components/results/LayerControls";
 import { BeforeAfterSlider } from "@/components/results/BeforeAfterSlider";
+import { BiTemporalComparisonView } from "@/components/results/BiTemporalComparisonView";
+import { IntelligenceReportModal } from "@/components/reports/IntelligenceReportModal";
+import { generateReportFromResult, type IntelligenceReport } from "@/lib/reports-store";
 import { SatelliteLoader } from "@/components/ui/SatelliteLoader";
-import { Download } from "lucide-react";
+import { ContinueChatBar } from "@/components/results/ContinueChatBar";
+import { Download, FileText } from "lucide-react";
 
 function ResultsInner() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? undefined;
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeReport, setActiveReport] = useState<IntelligenceReport | null>(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const [visibleLayers, setVisibleLayers] = useState<Set<EvidenceLayerType>>(
     new Set(["original", "change-map", "bounding-boxes", "labels"])
@@ -54,6 +60,84 @@ function ResultsInner() {
   }, [id]);
 
 
+  const handleGenerateReport = () => {
+    if (!result) return;
+    const rep = generateReportFromResult(result);
+    setActiveReport(rep);
+    setReportModalOpen(true);
+  };
+
+  const handleExportGeoJSON = () => {
+    if (!result) return;
+
+    // Build GeoJSON FeatureCollection from detected spatial bounding boxes
+    const features = (result.evidence.boundingBoxes || []).map((box, index) => {
+      const minX = Number(Number(box.x).toFixed(2));
+      const minY = Number(Number(box.y).toFixed(2));
+      const maxX = Number((Number(box.x) + Number(box.width)).toFixed(2));
+      const maxY = Number((Number(box.y) + Number(box.height)).toFixed(2));
+
+      return {
+        type: "Feature",
+        id: box.id || `feature-${index + 1}`,
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [minX, minY],
+              [maxX, minY],
+              [maxX, maxY],
+              [minX, maxY],
+              [minX, minY],
+            ],
+          ],
+        },
+        properties: {
+          label: box.label,
+          confidence: box.confidence,
+          coordinate_system: "Normalized_Raster_Viewport (0-100%)",
+          bbox: [minX, minY, maxX, maxY],
+        },
+      };
+    });
+
+    const geojsonPayload = {
+      type: "FeatureCollection",
+      crs: {
+        type: "name",
+        properties: {
+          name: "urn:ogc:def:crs:OGC:1.3:CRS84",
+        },
+      },
+      metadata: {
+        system: "SatQuery AI Remote Sensing Platform",
+        analysisId: result.id,
+        timestamp: result.createdAt,
+        taskType: result.taskType,
+        sensor: result.telemetry?.sensor || "Satellite Sensor",
+        query: result.query,
+        answer: result.answer,
+        confidence: result.confidence,
+        specialistModel: result.modelsUsed?.join(", ") || "Standard Model",
+        resolution: result.telemetry?.gsdMeters ? `${result.telemetry.gsdMeters}m` : "N/A",
+        landUseLandCover: result.evidence.lulcClasses || [],
+      },
+      features,
+    };
+
+    const blob = new Blob([JSON.stringify(geojsonPayload, null, 2)], {
+      type: "application/geo+json;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `satquery_analysis_${result.id}.geojson`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   const toggleLayer = (layerId: EvidenceLayerType) => {
     setVisibleLayers((prev) => {
       const next = new Set(prev);
@@ -86,14 +170,17 @@ function ResultsInner() {
   const primaryImage = result.imagePrimary ?? result.imageBefore ?? "";
 
   const isTerraMind = result.taskType === "optical-sar-fusion" || result.inputMode === "optical-sar";
+  const isChangeFormer = result.taskType === "change-detection" || result.inputMode === "bitemporal" || Boolean(result.imageBefore && result.imageAfter);
+  const isVQA = result.taskType === "vqa";
+  const isCaptioning = result.taskType === "captioning";
 
   return (
-    <div className="flex flex-col h-full overflow-hidden bg-[#101214]">
+    <div className="flex flex-col h-full overflow-hidden bg-[#101214] relative">
       {/* Top Header Bar */}
       <ResultHeader result={result} />
 
       {/* Main Workstation Workspace */}
-      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
+      <div className="flex-1 flex flex-col min-h-0 overflow-y-auto pb-24">
         {/* Upper Split: Left Layers + Center Satellite Viewport */}
         <div className="min-h-[480px] lg:h-[58vh] flex flex-col md:flex-row border-b border-[#303438] flex-shrink-0">
           {/* Left Panel: Layers */}
@@ -104,11 +191,23 @@ function ResultsInner() {
               onToggle={toggleLayer}
             />
 
-            {/* Quick Export action */}
-            <div className="mt-4 pt-3 border-t border-[#303438]">
+            {/* Quick Actions: Generate AI Report & Export GeoJSON */}
+            <div className="mt-4 pt-3 border-t border-[#303438] space-y-2">
               <button
-                onClick={() => alert("GeoJSON payload exported.")}
-                className="flex items-center gap-1.5 w-full justify-center px-2 py-1.5 rounded-[2px] bg-[#1D2023] border border-[#303438] hover:border-[#454B50] text-xs text-[#D7D9D9] transition-colors"
+                type="button"
+                onClick={handleGenerateReport}
+                className="flex items-center gap-1.5 w-full justify-center px-2 py-1.5 rounded-xs bg-[#A8B8A5] hover:bg-[#7F927C] text-[#101214] font-semibold text-xs transition-all cursor-pointer shadow-sm"
+                title="Generate and archive an official Satellite Intelligence Dossier"
+              >
+                <FileText size={12} />
+                <span>Generate AI Report</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportGeoJSON}
+                className="flex items-center gap-1.5 w-full justify-center px-2 py-1.5 rounded-xs bg-[#1D2023] border border-[#303438] hover:border-[#454B50] hover:bg-[#23272B] active:scale-[0.98] text-xs text-[#D7D9D9] transition-all cursor-pointer"
+                title="Download GeoJSON FeatureCollection with spatial bounding boxes and LULC metadata"
               >
                 <Download size={12} className="text-[#A8B8A5]" />
                 <span>Export GeoJSON</span>
@@ -132,7 +231,13 @@ function ResultsInner() {
           <div className="lg:w-1/2 p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-[#303438] pb-1.5">
               <span className="text-[10px] font-semibold text-[#696E71] uppercase tracking-wider font-mono">
-                {isTerraMind ? "TerraMind Optical + SAR Analysis" : "Evidence"}
+                {isTerraMind
+                  ? "TerraMind Optical + SAR Analysis"
+                  : isChangeFormer
+                  ? "Bi-Temporal Change Evidence"
+                  : isVQA
+                  ? "VQA Spectral & Feature Evidence"
+                  : "Scene Surface Evidence"}
               </span>
               <span className="text-[11px] text-[#92979A] font-mono">
                 {isTerraMind
@@ -241,46 +346,84 @@ function ResultsInner() {
                   </div>
                 </div>
               </div>
+            ) : isChangeFormer ? (
+              /* Enhanced Before / After & Disaster Impact Comparison View */
+              <BiTemporalComparisonView
+                result={result}
+                onToggleChangeMap={() => toggleLayer("change-map")}
+                onGenerateReport={handleGenerateReport}
+                isChangeMapVisible={visibleLayers.has("change-map")}
+              />
             ) : (
-              /* Non-TerraMind (e.g. Change Detection / VQA) Evidence */
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
-                  <span className="text-[10px] text-[#696E71] uppercase tracking-wider block">
-                    Change Regions
-                  </span>
-                  <span className="text-base font-semibold text-[#C96D5D]">
-                    {result.evidence.changeAreaKm2 ? `${result.evidence.changeAreaKm2} km²` : "Temporal Shift"}
-                  </span>
-                  <span className="text-[10px] text-[#92979A] block">
-                    +{result.evidence.totalChangePercentage ?? 0}% density shift
-                  </span>
+              /* VQA / Captioning Evidence */
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
+                    <span className="text-[10px] text-[#696E71] uppercase tracking-wider block font-mono">
+                      Land Cover Taxonomy
+                    </span>
+                    <span className="text-base font-semibold text-[#06b6d4]">
+                      {result.evidence.lulcClasses?.length ? `${result.evidence.lulcClasses.length} Regimes` : "Optical Spectral"}
+                    </span>
+                    <span className="text-[10px] text-[#92979A] block truncate">
+                      {result.evidence.lulcClasses?.[0] ? `Dominant: ${result.evidence.lulcClasses[0].percentage}% ${result.evidence.lulcClasses[0].class}` : "Multi-band Spectral Index"}
+                    </span>
+                  </div>
+
+                  <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
+                    <span className="text-[10px] text-[#696E71] uppercase tracking-wider block font-mono">
+                      Feature Sectors
+                    </span>
+                    <span className="text-base font-semibold text-[#D4A84F]">
+                      {result.evidence.boundingBoxes.length} Detected
+                    </span>
+                    <span className="text-[10px] text-[#92979A] block">
+                      Geo-referenced WGS84
+                    </span>
+                  </div>
                 </div>
 
-                <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-0.5">
-                  <span className="text-[10px] text-[#696E71] uppercase tracking-wider block">
-                    Grounded Objects
-                  </span>
-                  <span className="text-base font-semibold text-[#D4A84F]">
-                    {result.evidence.boundingBoxes.length} Detected
-                  </span>
-                  <span className="text-[10px] text-[#92979A] block">
-                    Geo-referenced WGS84
-                  </span>
-                </div>
-              </div>
-            )}
+                {/* Land Cover Breakdown for VQA / Captioning if available */}
+                {result.evidence.lulcClasses && result.evidence.lulcClasses.length > 0 && (
+                  <div className="p-3 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-2">
+                    <div className="flex items-center justify-between border-b border-[#303438] pb-1">
+                      <span className="text-[10px] font-semibold text-[#D7D9D9] uppercase tracking-wider font-mono">
+                        Spectral Class Distribution
+                      </span>
+                      <span className="text-[10px] text-[#A8B8A5] font-mono">
+                        Optical Indices (ExG / Moisture / Texture)
+                      </span>
+                    </div>
 
-            {/* Before / After comparison slider for bitemporal */}
-            {result.inputMode === "bitemporal" && (
-              <div className="pt-2 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-[#92979A]">
-                  <span>Bi-temporal Pass Comparison (T₁ vs T₂):</span>
-                  <span className="text-[10px] text-[#696E71]">Drag center divider</span>
-                </div>
-                <BeforeAfterSlider
-                  beforeSrc={result.imageBefore}
-                  afterSrc={result.imageAfter}
-                />
+                    <div className="space-y-1.5 pt-1">
+                      {result.evidence.lulcClasses.map((cls, idx) => (
+                        <div key={idx} className="space-y-0.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className="w-2.5 h-2.5 rounded-[1px] flex-shrink-0"
+                                style={{ backgroundColor: cls.color }}
+                              />
+                              <span className="text-[#D7D9D9] font-mono text-[11px]">{cls.class}</span>
+                            </div>
+                            <span className="text-[#A8B8A5] font-mono font-semibold text-[11px]">
+                              {cls.percentage}%
+                            </span>
+                          </div>
+                          <div className="w-full bg-[#101214] h-1.5 rounded-[1px] overflow-hidden">
+                            <div
+                              className="h-full rounded-[1px]"
+                              style={{
+                                width: `${Math.min(cls.percentage, 100)}%`,
+                                backgroundColor: cls.color,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -321,13 +464,34 @@ function ResultsInner() {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#303438] flex items-center justify-between text-xs text-[#696E71]">
+            <div className="pt-3 border-t border-[#303438] flex items-center justify-between text-xs text-[#696E71] gap-2">
               <span className="truncate pr-2 font-mono">Query: &ldquo;{result.query}&rdquo;</span>
-              <span className="font-mono flex-shrink-0">{(result.processingDurationMs / 1000).toFixed(1)}s</span>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleGenerateReport}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-[#A8B8A5] hover:text-white transition-colors cursor-pointer"
+                  title="Generate AI Intelligence Dossier"
+                >
+                  <FileText size={12} />
+                  <span>Generate Report</span>
+                </button>
+                <span className="font-mono">{(result.processingDurationMs / 1000).toFixed(1)}s</span>
+              </div>
             </div>
           </div>
         </div>
+
+        {/* ChatGPT-style Continue Chat Bar */}
+        <ContinueChatBar result={result} primaryImageSrc={primaryImage} />
       </div>
+
+      {/* Intelligence Report Modal */}
+      <IntelligenceReportModal
+        report={activeReport}
+        isOpen={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+      />
     </div>
   );
 }

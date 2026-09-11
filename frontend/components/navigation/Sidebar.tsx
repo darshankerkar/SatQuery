@@ -5,17 +5,15 @@ import Link from "next/link";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import {
   Plus,
-  Cpu,
   Layers,
   Menu,
   X,
   PanelLeftClose,
-  PanelLeftOpen,
   LogIn,
   LogOut,
-  ShieldCheck,
-  User as UserIcon,
+  LayoutDashboard,
   Clock,
+  FileText,
 } from "lucide-react";
 
 import { SatQueryLogo } from "@/components/ui/SatQueryLogo";
@@ -39,15 +37,24 @@ export function Sidebar() {
     if (typeof window !== "undefined") {
       try {
         const saved = localStorage.getItem("satquery_sidebar_collapsed");
-        if (saved !== null) return saved === "true";
+        return saved !== null ? JSON.parse(saved) : false;
       } catch {
-        // ignore
+        return false;
       }
     }
     return false;
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<PersistentHistoryItem[]>([]);
+
+  const getInitials = (name?: string | null, username?: string | null) => {
+    const target = (name || username || "SA").trim();
+    const parts = target.split(/\s+/);
+    if (parts.length >= 2 && parts[0] && parts[1]) {
+      return (parts[0][0] + parts[1][0]).toUpperCase();
+    }
+    return target.slice(0, 2).toUpperCase();
+  };
 
   // Load user history for sidebar
   const loadSidebarHistory = useCallback(async () => {
@@ -74,8 +81,35 @@ export function Sidebar() {
   }, []);
 
   useEffect(() => {
-    loadSidebarHistory();
-  }, [isAuthenticated, user, loadSidebarHistory]);
+    let isMounted = true;
+    const load = async () => {
+      try {
+        const token = getStoredToken();
+        if (token) {
+          const items = await fetchUserHistory(token);
+          if (isMounted) {
+            const seenIds = new Set<string>();
+            const uniqueItems: PersistentHistoryItem[] = [];
+            for (const item of items) {
+              if (!seenIds.has(item.id)) {
+                seenIds.add(item.id);
+                uniqueItems.push(item);
+              }
+            }
+            setHistoryItems(uniqueItems);
+          }
+        } else if (isMounted) {
+          setHistoryItems([]);
+        }
+      } catch (err) {
+        console.error("Failed to load sidebar history:", err);
+      }
+    };
+    load();
+    return () => {
+      isMounted = false;
+    };
+  }, [isAuthenticated, user]);
 
   // Listen to custom event and focus for immediate sidebar history updates
   useEffect(() => {
@@ -141,7 +175,7 @@ export function Sidebar() {
         <div className="flex items-center gap-2.5">
           <button
             onClick={() => setMobileOpen(true)}
-            className="p-1.5 rounded-[2px] bg-[#1D2023] border border-[#303438] text-[#D7D9D9] hover:text-[#A8B8A5] hover:border-[#454B50] transition-colors cursor-pointer"
+            className="p-1.5 rounded-xs bg-[#1D2023] border border-[#303438] text-[#D7D9D9] hover:text-[#A8B8A5] hover:border-[#454B50] transition-colors cursor-pointer"
             title="Open navigation menu"
             aria-label="Open navigation menu"
           >
@@ -155,7 +189,7 @@ export function Sidebar() {
         <div className="flex items-center gap-2">
           {isAuthenticated && (
             <span className={cn(
-              "text-[9px] font-mono px-1.5 py-0.5 rounded-[2px] uppercase font-bold",
+              "text-[9px] font-mono px-1.5 py-0.5 rounded-xs uppercase font-bold",
               isAdmin ? "bg-[#7E9A72]/20 text-[#7E9A72] border border-[#7E9A72]/40" : "bg-[#A8B8A5]/20 text-[#A8B8A5] border border-[#A8B8A5]/40"
             )}>
               {isAdmin ? "Admin" : "Analyst"}
@@ -231,16 +265,41 @@ export function Sidebar() {
               <Layers size={14} />
               <span>Analysis Console</span>
             </Link>
+
+            <Link
+              href="/timemachine"
+              onClick={() => setMobileOpen(false)}
+              className={cn(
+                "flex items-center gap-2.5 px-2.5 py-1.5 rounded-[2px] text-xs transition-colors",
+                pathname === "/timemachine" ? "bg-[#1D2023] text-[#A8B8A5] font-semibold" : "text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#17191C]"
+              )}
+            >
+              <Clock size={14} />
+              <span>Time Machine</span>
+            </Link>
+
+            <Link
+              href="/reports"
+              onClick={() => setMobileOpen(false)}
+              className={cn(
+                "flex items-center gap-2.5 px-2.5 py-1.5 rounded-[2px] text-xs transition-colors",
+                pathname === "/reports" ? "bg-[#1D2023] text-[#A8B8A5] font-semibold" : "text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#17191C]"
+              )}
+            >
+              <FileText size={14} />
+              <span>Intelligence Reports</span>
+            </Link>
+
             {isAdmin && (
               <Link
                 href="/admin"
                 onClick={() => setMobileOpen(false)}
                 className={cn(
-                  "flex items-center gap-2.5 px-2.5 py-1.5 rounded-[2px] text-xs transition-colors text-[#7E9A72] border border-[#7E9A72]/30",
-                  pathname === "/admin" ? "bg-[#1D2023] font-semibold" : "hover:bg-[#17191C]"
+                  "flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs transition-colors text-white",
+                  pathname === "/admin" ? "bg-[#212121] font-semibold" : "text-[#b4b4b4] hover:text-white hover:bg-[#212121]/70"
                 )}
               >
-                <ShieldCheck size={14} />
+                <LayoutDashboard size={14} />
                 <span>Admin Dashboard</span>
               </Link>
             )}
@@ -259,7 +318,7 @@ export function Sidebar() {
                   No previous analyses. Start a new analysis above.
                 </p>
               ) : (
-                historyItems.slice(0, 15).map((item) => (
+                historyItems.map((item) => (
                   <Link
                     key={item.id}
                     href={`/results?id=${item.id}`}
@@ -286,36 +345,42 @@ export function Sidebar() {
         </div>
 
         {/* Mobile User Profile / Auth Area */}
-        <div className="p-3 border-t border-[#303438] bg-[#17191C]/90 shrink-0">
+        <div className="p-3 border-t border-[#303438] bg-[#101214] shrink-0">
           {isAuthenticated && user ? (
-            <div className="flex items-center justify-between gap-2 p-2 rounded-[2px] bg-[#1D2023] border border-[#303438]">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-[#D7D9D9] truncate">
-                  {user.full_name || user.username}
-                </p>
-                <span className="text-[9px] font-mono text-[#7E9A72] uppercase">
-                  [{user.role}]
-                </span>
+            <div className="flex items-center justify-between gap-2.5 px-1 py-1">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="w-8 h-8 rounded-full bg-[#f59e0b] text-[#121212] font-bold text-xs flex items-center justify-center shrink-0 select-none">
+                  {getInitials(user.full_name, user.username)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[13px] font-semibold text-white truncate leading-tight">
+                    {user.full_name || user.username}
+                  </p>
+                  <p className="text-[11px] text-[#8e8e8e] truncate leading-tight capitalize mt-0.5">
+                    {user.role || "Administrator"}
+                  </p>
+                </div>
               </div>
               <button
+                type="button"
                 onClick={async () => {
                   await logout();
                   setMobileOpen(false);
                   router.push('/');
                 }}
-                className="p-1.5 text-[#92979A] hover:text-[#A66B6B] transition-colors rounded-[2px] cursor-pointer"
+                className="p-1.5 text-[#8e8e8e] hover:text-white rounded-md transition-colors cursor-pointer shrink-0"
                 title="Sign Out"
               >
-                <LogOut size={13} />
+                <LogOut size={16} />
               </button>
             </div>
           ) : (
             <Link
               href="/login"
               onClick={() => setMobileOpen(false)}
-              className="flex items-center justify-center gap-2 w-full py-2 px-3 rounded-[2px] bg-[#1D2023] border border-[#303438] text-xs text-[#D7D9D9] font-medium"
+              className="flex items-center justify-center gap-2 w-full py-2 px-3 rounded-xl bg-[#212121] hover:bg-[#2c2c2c] text-xs text-white font-medium"
             >
-              <LogIn size={13} className="text-[#A8B8A5]" />
+              <LogIn size={14} className="text-[#A8B8A5]" />
               <span>Sign In</span>
             </Link>
           )}
@@ -406,10 +471,10 @@ export function Sidebar() {
         </div>
 
         {/* Main Body: ChatGPT-style Persistent History & Navigation */}
-        <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-3 text-xs">
+        <div className="flex-1 min-h-0 flex flex-col px-1.5 py-2 space-y-2 text-xs overflow-hidden">
           
           {/* Main Navigation Links */}
-          <div>
+          <div className="shrink-0">
             {!collapsed && (
               <p className="px-2 pb-1 text-[10px] font-semibold text-[#696E71] uppercase tracking-wider font-mono">
                 Workspace
@@ -419,13 +484,25 @@ export function Sidebar() {
               <NavItem
                 href="/analysis"
                 icon={Layers}
-                label="Analysis Copilot"
+                label="Analysis Console"
+                collapsed={collapsed}
+              />
+              <NavItem
+                href="/timemachine"
+                icon={Clock}
+                label="Time Machine"
+                collapsed={collapsed}
+              />
+              <NavItem
+                href="/reports"
+                icon={FileText}
+                label="Intelligence Reports"
                 collapsed={collapsed}
               />
               {isAdmin && (
                 <NavItem
                   href="/admin"
-                  icon={ShieldCheck}
+                  icon={LayoutDashboard}
                   label="Admin Dashboard"
                   collapsed={collapsed}
                 />
@@ -435,13 +512,13 @@ export function Sidebar() {
 
           {/* ChatGPT-style History Section in Sidebar */}
           {!collapsed ? (
-            <div className="space-y-1.5 border-t border-[#303438] pt-2.5">
-              <div className="flex items-center justify-between px-2 text-[10px] font-semibold text-[#696E71] uppercase tracking-wider font-mono">
+            <div className="flex-1 min-h-0 flex flex-col border-t border-[#303438] pt-2 mt-1 overflow-hidden">
+              <div className="flex items-center justify-between px-2 pb-1.5 text-[10px] font-semibold text-[#696E71] uppercase tracking-wider font-mono shrink-0">
                 <span>Recent Analyses</span>
                 <span className="text-[9px] text-[#A8B8A5]">{historyItems.length}</span>
               </div>
 
-              <div className="space-y-0.5 max-h-[380px] overflow-y-auto pr-0.5">
+              <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 space-y-0.5">
                 {historyItems.length === 0 ? (
                   <p className="px-2 py-2 text-[11px] text-[#696E71] italic leading-relaxed">
                     No recent analyses. Click &ldquo;+ New Analysis&rdquo; above.
@@ -452,9 +529,9 @@ export function Sidebar() {
                       key={item.id}
                       href={`/results?id=${item.id}`}
                       className={cn(
-                        "flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-[2px] text-xs transition-colors group",
+                        "flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs transition-colors group",
                         currentResultId === item.id
-                          ? "bg-[#1D2023] text-[#A8B8A5] border border-[#303438]"
+                          ? "bg-[#212121] text-white font-medium"
                           : "text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#17191C]"
                       )}
                       title={item.query}
@@ -472,12 +549,12 @@ export function Sidebar() {
               </div>
             </div>
           ) : (
-            <div className="border-t border-[#303438] pt-2 flex flex-col items-center gap-1">
+            <div className="border-t border-[#303438] pt-2 flex flex-col items-center gap-1 shrink-0">
               <Tooltip>
                 <TooltipTrigger render={<div className="flex justify-center w-full" />}>
                   <Link
                     href="/analysis"
-                    className="p-2 rounded-[2px] text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#1D2023] transition-colors"
+                    className="p-2 rounded-lg text-[#92979A] hover:text-[#D7D9D9] hover:bg-[#1D2023] transition-colors"
                   >
                     <Clock size={15} />
                   </Link>
@@ -492,60 +569,59 @@ export function Sidebar() {
         </div>
 
         {/* Desktop User Profile / Auth Area */}
-        <div className="p-1.5 border-t border-[#303438] bg-[#17191C]/90 shrink-0">
+        <div className="p-2.5 border-t border-[#303438] bg-[#101214] shrink-0">
           {isAuthenticated && user ? (
             collapsed ? (
-              <div className="flex flex-col items-center gap-1">
+              <div className="flex flex-col items-center gap-2">
                 <Tooltip>
                   <TooltipTrigger render={<div className="flex justify-center w-full" />}>
-                    <div className="w-8 h-8 rounded-[2px] bg-[#1D2023] border border-[#303438] flex items-center justify-center text-[#A8B8A5]">
-                      {isAdmin ? <ShieldCheck size={14} className="text-[#7E9A72]" /> : <UserIcon size={14} />}
+                    <div className="w-8 h-8 rounded-full bg-[#f59e0b] text-[#121212] font-bold text-xs flex items-center justify-center select-none shadow-xs">
+                      {getInitials(user.full_name, user.username)}
                     </div>
                   </TooltipTrigger>
-                  <TooltipContent side="right" className="text-xs bg-[#17191C] border-[#303438] text-[#D7D9D9]">
-                    <span>{user.username} ({user.role.toUpperCase()})</span>
+                  <TooltipContent side="right" className="text-xs bg-[#212121] border border-white/10 text-white">
+                    <span>{user.full_name || user.username} ({user.role})</span>
                   </TooltipContent>
                 </Tooltip>
 
                 <Tooltip>
                   <TooltipTrigger render={<div className="flex justify-center w-full" />}>
                     <button
+                      type="button"
                       onClick={async () => { await logout(); router.push('/'); }}
-                      className="p-1 text-[#696E71] hover:text-[#A66B6B] hover:bg-[#1D2023] rounded-[2px] transition-colors cursor-pointer"
+                      className="p-1 text-[#8e8e8e] hover:text-white rounded-md transition-colors cursor-pointer"
                       title="Sign Out"
                     >
-                      <LogOut size={13} />
+                      <LogOut size={16} />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="right" className="text-xs bg-[#17191C] border-[#303438] text-[#D7D9D9]">
+                  <TooltipContent side="right" className="text-xs bg-[#212121] border border-white/10 text-white">
                     Sign Out
                   </TooltipContent>
                 </Tooltip>
               </div>
             ) : (
-              <div className="p-1.5 rounded-[2px] bg-[#1D2023] border border-[#303438] space-y-1.5">
-                <div className="flex items-center justify-between gap-1.5">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#D7D9D9] truncate">
+              <div className="flex items-center justify-between gap-2 px-1 py-1">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="w-8 h-8 rounded-full bg-[#f59e0b] text-[#121212] font-bold text-xs flex items-center justify-center shrink-0 select-none">
+                    {getInitials(user.full_name, user.username)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[13px] font-semibold text-white truncate leading-tight">
                       {user.full_name || user.username}
                     </p>
-                    <p className="text-[10px] font-mono text-[#696E71] truncate">
-                      {user.email}
+                    <p className="text-[11px] text-[#8e8e8e] truncate leading-tight capitalize mt-0.5">
+                      {user.role || "Administrator"}
                     </p>
                   </div>
-                  <span className={cn(
-                    "text-[9px] font-mono px-1.5 py-0.5 rounded-[2px] uppercase font-bold shrink-0",
-                    isAdmin ? "bg-[#7E9A72]/20 text-[#7E9A72] border border-[#7E9A72]/40" : "bg-[#A8B8A5]/20 text-[#A8B8A5] border border-[#A8B8A5]/40"
-                  )}>
-                    {user.role}
-                  </span>
                 </div>
                 <button
+                  type="button"
                   onClick={async () => { await logout(); router.push('/'); }}
-                  className="flex items-center justify-center gap-1.5 w-full py-1 text-[11px] text-[#92979A] hover:text-[#A66B6B] hover:bg-[#101214] rounded-[2px] transition-colors cursor-pointer border border-transparent hover:border-[#A66B6B]/30"
+                  className="p-1.5 text-[#8e8e8e] hover:text-white rounded-md transition-colors cursor-pointer shrink-0"
+                  title="Sign Out"
                 >
-                  <LogOut size={11} />
-                  <span>Sign Out</span>
+                  <LogOut size={16} />
                 </button>
               </div>
             )
@@ -553,11 +629,11 @@ export function Sidebar() {
             <Link
               href="/login"
               className={cn(
-                "flex items-center justify-center gap-1.5 w-full py-1.5 rounded-[2px] bg-[#1D2023] border border-[#303438] hover:border-[#A8B8A5] text-xs text-[#D7D9D9] font-medium transition-colors",
-                collapsed ? "px-1" : "px-2"
+                "flex items-center justify-center gap-1.5 w-full py-2 rounded-xl bg-[#212121] hover:bg-[#2c2c2c] text-xs text-white font-medium transition-colors",
+                collapsed ? "px-1" : "px-3"
               )}
             >
-              <LogIn size={13} className="text-[#A8B8A5]" />
+              <LogIn size={14} className="text-[#A8B8A5]" />
               {!collapsed && <span>Sign In</span>}
             </Link>
           )}

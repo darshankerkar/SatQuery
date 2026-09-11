@@ -74,12 +74,12 @@ function ProcessingInner() {
       } catch (e) {
         console.warn("router.push failed, using location.href:", e);
       }
-      // Safety fallback: if Next.js router transition stalls, navigate directly
+      // Safety fallback: only if router push takes longer than 2.5s
       setTimeout(() => {
         if (typeof window !== "undefined" && window.location.pathname.includes("/processing")) {
           window.location.href = targetUrl;
         }
-      }, 500);
+      }, 2500);
     };
 
     // ── Live Backend Orchestration ──────────────────────────

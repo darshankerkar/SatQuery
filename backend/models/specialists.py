@@ -5,7 +5,6 @@ Bridges the agentic orchestrator directly to the specialized remote-sensing neur
   2. Change Detection Specialist (ChangeFormerV6 via changeformer/)
   3. Multimodal Optical-SAR Fusion (TerraMind 1.0 Tiny via terramind_model/)
   4. VQA Specialist (Mini-InternVL2 / GeoChat via vqa model/)
-  5. Grounding Specialist (GeoGround spatial bounding engine)
 """
 from __future__ import annotations
 
@@ -637,7 +636,37 @@ def _get_vqa_model():
         sys.path.insert(0, vqa_dir)
 
     import torch
-    from transformers import AutoModel, AutoTokenizer
+    import transformers
+    from transformers import PreTrainedModel, AutoModel, AutoTokenizer
+
+    # SentencePiece 0.2.x null-byte compatibility patch for InternLM2 vocabularies
+    try:
+        import sentencepiece as spm
+        import sentencepiece.sentencepiece_model_pb2 as model_pb2
+        if not hasattr(spm.SentencePieceProcessor, "_orig_load_from_file"):
+            spm.SentencePieceProcessor._orig_load_from_file = spm.SentencePieceProcessor.LoadFromFile
+            def _patched_load_from_file(self, filename):
+                try:
+                    return self._orig_load_from_file(filename)
+                except RuntimeError as exc:
+                    if "piece must not include null character" in str(exc):
+                        m = model_pb2.ModelProto()
+                        with open(filename, "rb") as f:
+                            m.ParseFromString(f.read())
+                        for sp in m.pieces:
+                            if "\x00" in sp.piece:
+                                sp.piece = sp.piece.replace("\x00", "<null_byte>")
+                        return self.LoadFromSerializedProto(m.SerializeToString())
+                    raise
+            spm.SentencePieceProcessor.LoadFromFile = _patched_load_from_file
+    except Exception as e:
+        logger.debug("Sentencepiece patch warning: %s", e)
+
+    # Transformers compatibility patches for custom remote InternVL code
+    if not hasattr(PreTrainedModel, "all_tied_weights_keys"):
+        PreTrainedModel.all_tied_weights_keys = {}
+    if not hasattr(PreTrainedModel, "_tied_weights_keys"):
+        PreTrainedModel._tied_weights_keys = {}
 
     model_name = "OpenGVLab/Mini-InternVL2-2B-DA-DriveLM"
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -651,6 +680,14 @@ def _get_vqa_model():
         use_flash_attn=False,
         trust_remote_code=True,
     ).eval().to(device)
+
+    # Ensure all tied keys and generation mixins are present on loaded model and submodules
+    for m in [_vqa_model_instance, getattr(_vqa_model_instance, "language_model", None)]:
+        if m is not None:
+            if not hasattr(m, "all_tied_weights_keys"):
+                m.all_tied_weights_keys = {}
+            if not hasattr(m, "_tied_weights_keys"):
+                m._tied_weights_keys = {}
 
     _vqa_tokenizer_instance = AutoTokenizer.from_pretrained(
         model_name,
@@ -678,21 +715,27 @@ def run_vqa(image_b64: str, query: str) -> Dict[str, Any]:
     try:
         if img:
             import torch
+            # Optimize CPU multi-core parallelism
+            if not torch.cuda.is_available():
+                torch.set_num_threads(min(8, os.cpu_count() or 4))
+
             from test_mini_internvl2 import dynamic_preprocess, build_transform
             model, tokenizer = _get_vqa_model()
             device = next(model.parameters()).device
             dtype = next(model.parameters()).dtype
 
+            max_patches = 1 if device == "cpu" else 4
             transform = build_transform(input_size=448)
-            images = dynamic_preprocess(img, image_size=448, use_thumbnail=True, max_num=6)
+            images = dynamic_preprocess(img, image_size=448, use_thumbnail=True, max_num=max_patches)
             pixel_values = [transform(i) for i in images]
             pixel_values = torch.stack(pixel_values).to(dtype).to(device)
 
             prompt = f"<image>\n{query}"
-            generation_config = dict(max_new_tokens=256, do_sample=False)
+            max_tokens = 96 if device == "cpu" else 160
+            generation_config = dict(max_new_tokens=max_tokens, do_sample=False)
             with torch.inference_mode():
                 raw_answer = model.chat(tokenizer, pixel_values, prompt, generation_config)
-            logger.info("Executed live Mini-InternVL2 VQA: %s", raw_answer)
+            logger.info("Executed live Mini-InternVL2 VQA in fast mode: %s", raw_answer)
     except Exception as exc:
         logger.warning("Live Mini-InternVL2 execution fallback (%s)", exc)
 
@@ -715,31 +758,3 @@ def run_vqa(image_b64: str, query: str) -> Dict[str, Any]:
         "change_map": None,
     }
 
-
-# ─────────────────────────────────────────────────────────────
-# 5. Grounding Specialist: GeoGround / Grounding-DINO
-# ─────────────────────────────────────────────────────────────
-
-def run_grounding(image_b64: str, query: str) -> Dict[str, Any]:
-    """
-    Executes Visual Grounding and Spatial Localisation for natural-language queries.
-    Returns normalized bounding box percentage coordinates [0, 100].
-    """
-    start_time = time.perf_counter()
-    img = _b64_to_pil(image_b64)
-    analysis = _analyze_raster_features(img, query)
-    latency_ms = round((time.perf_counter() - start_time) * 1000, 1)
-
-    return {
-        "model": "grounding",
-        "engine": "GeoGround-DINO / GLIP",
-        "raw_answer": analysis["answer"],
-        "confidence": analysis["confidence"],
-        "latency_ms": latency_ms,
-        "supported": True,
-        "fallback": False,
-        "bounding_boxes": analysis["bounding_boxes"],
-        "lulc_classes": analysis["lulc_classes"],
-        "masks": [],
-        "change_map": None,
-    }

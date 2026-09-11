@@ -6,8 +6,8 @@ for all integrated specialist models.
 from __future__ import annotations
 from typing import Literal, List
 
-ModelId = Literal["vqa", "grounding", "change-detection", "optical-sar-fusion", "captioning"]
-TaskType = Literal["vqa", "grounding", "change-detection", "optical-sar-fusion", "captioning", "invalid"]
+ModelId = Literal["vqa", "change-detection", "optical-sar-fusion", "captioning"]
+TaskType = Literal["vqa", "change-detection", "optical-sar-fusion", "captioning", "invalid"]
 
 
 REGISTRY: dict[str, dict] = {
@@ -25,22 +25,6 @@ REGISTRY: dict[str, dict] = {
         "benchmarks": [
             {"name": "RSVQA-LR", "score": "91.3%", "metric": "Accuracy", "description": "Remote Sensing Visual Question Answering"},
             {"name": "GeoChat-Bench", "score": "84.2%", "metric": "Accuracy", "description": "High-resolution satellite reasoning"},
-        ],
-    },
-    "captioning": {
-        "id": "captioning",
-        "name": "ViT-GPT2 Remote Sensing Captioning",
-        "code": "CAP-RS",
-        "description": "Deterministic natural-language scene summary and land-cover description for overhead imagery.",
-        "supported_tasks": ["captioning"],
-        "required_inputs": ["single"],
-        "supported_formats": [".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"],
-        "architecture": "Vision Transformer (ViT) Encoder + GPT-2 Decoder (nlpconnect/vit-gpt2)",
-        "parameters": "239M",
-        "latency_ms": 280,
-        "benchmarks": [
-            {"name": "UCM-Captions", "score": "142.1", "metric": "CIDEr", "description": "Dense remote-sensing captioning"},
-            {"name": "Sydney-Captions", "score": "78.4%", "metric": "BLEU-4", "description": "Overhead scene linguistic evaluation"},
         ],
     },
     "change-detection": {
@@ -75,27 +59,26 @@ REGISTRY: dict[str, dict] = {
             {"name": "Dynamic World LULC", "score": "83.7%", "metric": "mIoU", "description": "Multimodal land use/land cover segmentation"},
         ],
     },
-    "grounding": {
-        "id": "grounding",
-        "name": "GeoGround Target Localisation",
-        "code": "GRD-RS",
-        "description": "Spatial grounding and localized bounding box extraction from natural language queries over satellite rasters.",
-        "supported_tasks": ["grounding"],
+    "captioning": {
+        "id": "captioning",
+        "name": "ViT-GPT2 Remote Sensing Captioning",
+        "code": "CAP-RS",
+        "description": "Deterministic natural-language scene summary and land-cover description for overhead imagery.",
+        "supported_tasks": ["captioning"],
         "required_inputs": ["single"],
-        "supported_formats": [".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"],
-        "architecture": "Grounding-DINO / GeoChat Bounding Box Head",
-        "parameters": "172M",
-        "latency_ms": 780,
+        "supported_formats": [".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"],
+        "architecture": "Vision Transformer (ViT) Encoder + GPT-2 Decoder (nlpconnect/vit-gpt2)",
+        "parameters": "239M",
+        "latency_ms": 280,
         "benchmarks": [
-            {"name": "VRSBench", "score": "86.1%", "metric": "IoU@0.5", "description": "Remote sensing visual grounding benchmark"},
-            {"name": "DIOR Grounding", "score": "81.9%", "metric": "mAP", "description": "Aerial target localization"},
+            {"name": "UCM-Captions", "score": "142.1", "metric": "CIDEr", "description": "Dense remote-sensing captioning"},
+            {"name": "Sydney-Captions", "score": "78.4%", "metric": "BLEU-4", "description": "Overhead scene linguistic evaluation"},
         ],
     },
 }
 
 TASK_TO_MODEL: dict[str, str] = {
     "vqa": "vqa",
-    "grounding": "grounding",
     "change-detection": "change-detection",
     "optical-sar-fusion": "optical-sar-fusion",
     "captioning": "captioning",
@@ -108,3 +91,4 @@ def get_model(model_id: str) -> dict | None:
 
 def list_models() -> List[dict]:
     return list(REGISTRY.values())
+

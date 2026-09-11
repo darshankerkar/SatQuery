@@ -5,6 +5,8 @@ import type { User, UserRole } from "./types";
 import {
   getStoredToken,
   setStoredToken,
+  getStoredUser,
+  setStoredUser,
   removeStoredToken,
   loginUser,
   registerUser,
@@ -33,27 +35,32 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [user, setUser] = useState<User | null>(() => getStoredUser());
+  const [token, setToken] = useState<string | null>(() => getStoredToken());
+  const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  // Initialize auth state on mount
+  // Initialize and validate auth state in background
   useEffect(() => {
     let isMounted = true;
     const initAuth = async () => {
       const stored = getStoredToken();
       if (stored) {
         setToken(stored);
+        const cachedUser = getStoredUser();
+        if (cachedUser && isMounted) {
+          setUser(cachedUser);
+        }
         try {
           const profile = await getCurrentUser(stored);
-          if (isMounted) {
+          if (isMounted && profile) {
             setUser(profile);
+            setStoredUser(profile);
           }
         } catch {
+          // If network error occurred, keep cached user profile
           if (isMounted) {
-            setUser(null);
-            setToken(null);
-            removeStoredToken();
+            const fallback = getStoredUser();
+            if (fallback) setUser(fallback);
           }
         }
       }

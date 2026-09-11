@@ -70,6 +70,11 @@ function LandingLoginInner() {
             <InteractiveEarthGlobe showHUD={false} showHint={false} interactive={true} className="w-full h-full" />
           </div>
 
+          {/* Top-left brand emblem overlay on globe */}
+          <div className="absolute top-8 left-8 z-10 select-none">
+            <SatQueryLogo variant="full" height={40} priority />
+          </div>
+
           {/* Bottom-left gradient fade for text legibility */}
           <div className="absolute inset-0 bg-linear-to-t from-[#0A0C0E]/90 via-transparent to-transparent pointer-events-none" />
           <div className="absolute inset-0 bg-linear-to-r from-[#0A0C0E]/40 via-transparent to-transparent pointer-events-none" />
@@ -96,7 +101,7 @@ function LandingLoginInner() {
           {/* Top Bar with Logo on left and Badge on right */}
           <div className="w-full max-w-md flex items-center justify-between pt-2">
             <div>
-              <SatQueryLogo variant="mark" size={38} priority />
+              <SatQueryLogo variant="full" height={36} priority />
             </div>
             <div className="px-3 py-1 rounded-[4px] bg-[#1A1E22] border border-[#2B3036] text-[10px] font-semibold text-[#8B939B] tracking-wider uppercase font-mono">
               Enterprise Platform
