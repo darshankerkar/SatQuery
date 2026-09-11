@@ -122,19 +122,28 @@ function ProcessingInner() {
           return new Blob([arr], { type: mime });
         };
 
+        const primaryName =
+          (await getItemIDB("satquery_primary_name")) ||
+          sessionStorage.getItem("satquery_primary_name") ||
+          (primaryMime.includes("tiff") ? "primary.tif" : "primary.jpg");
+        const secondaryName =
+          (await getItemIDB("satquery_secondary_name")) ||
+          sessionStorage.getItem("satquery_secondary_name") ||
+          (secondaryMime.includes("tiff") ? "secondary.tif" : "secondary.jpg");
+
         const form = new FormData();
         form.append("query", ctx.query!);
         form.append("input_mode", ctx.inputMode ?? inputMode);
         form.append(
           "image_primary",
           b64ToBlob(primaryB64, primaryMime),
-          "primary.jpg"
+          primaryName
         );
         if (secondaryB64) {
           form.append(
             "image_secondary",
             b64ToBlob(secondaryB64, secondaryMime),
-            "secondary.jpg"
+            secondaryName
           );
         }
 

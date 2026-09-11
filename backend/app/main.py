@@ -99,6 +99,9 @@ app.add_middleware(
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://localhost:3001",
+        "http://127.0.0.1:3001",
+        "http://localhost:3002",
+        "http://127.0.0.1:3002",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -364,6 +367,7 @@ async def analyze(
         raise HTTPException(status_code=400, detail="Failed to read the primary image.")
 
     secondary_b64: Optional[str] = None
+    sec_bytes: Optional[bytes] = None
     if image_secondary and image_secondary.filename:
         try:
             sec_bytes = await image_secondary.read()
@@ -380,6 +384,36 @@ async def analyze(
         raise HTTPException(status_code=400, detail="Invalid input_mode.")
 
     # ── Run ResNet18 + Groq orchestration ─────────────────────
+    # Inspect filenames, query, and raw binary magic headers for TIFF / GeoTIFF rasters
+    pri_fn = (image_primary.filename or "").lower()
+    sec_fn = (image_secondary.filename or "").lower() if image_secondary else ""
+    q_low = query.lower()
+
+    def _is_tiff_bytes(b: bytes, fn: str) -> bool:
+        if not b:
+            return False
+        # Little-endian TIFF ('II*\0'), Big-endian TIFF ('MM\0*'), BigTIFF ('II+\0', 'MM\0+')
+        if b.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
+            return True
+        if any(fn.endswith(ext) for ext in [".tif", ".tiff", ".jp2", ".geotiff"]):
+            return True
+        return False
+
+    pri_is_tiff = _is_tiff_bytes(primary_bytes, pri_fn)
+    sec_is_tiff = _is_tiff_bytes(sec_bytes, sec_fn) if sec_bytes else False
+
+    # Whenever dual imagery is uploaded and contains TIF files, Sentinel/SAR indicators, or explicit optical-sar:
+    if image_secondary and (
+        input_mode == "optical-sar"
+        or pri_is_tiff
+        or sec_is_tiff
+        or any(w in pri_fn or w in sec_fn for w in ["s1", "s2", "sentinel", "sar", "grd", "l2a", "tif", "tiff"])
+        or any(w in q_low for w in ["sentinel", "sentinal", "terramind", "sar", "radar", "backscatter", "lulc", "s1", "s2"])
+    ):
+        input_mode = "optical-sar"
+    elif pri_is_tiff and any(w in q_low or w in pri_fn for w in ["sentinel", "sentinal", "terramind", "sar", "radar", "s1", "s2", "lulc", "fusion", "land cover"]):
+        input_mode = "optical-sar"
+
     logger.info("Analyze request | mode=%s | query=%s", input_mode, query[:80])
     try:
         from agent.gemini_orchestrator import orchestrate
@@ -389,6 +423,9 @@ async def analyze(
             image_primary_b64=primary_b64,
             image_secondary_b64=secondary_b64,
         )
+        # Preserve detected task mode for frontend rendering
+        if result.get("task") == "optical-sar-fusion":
+            input_mode = "optical-sar"
     except Exception as exc:
         logger.error("Orchestration error: %s", exc, exc_info=True)
         raise HTTPException(

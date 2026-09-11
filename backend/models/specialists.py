@@ -509,60 +509,29 @@ def run_change_detection(
 # 3. Multimodal Optical-SAR Fusion: TerraMind 1.0 Tiny
 # ─────────────────────────────────────────────────────────────
 
-_terramind_model_instance = None
-
-def _get_terramind_model():
-    """Singleton loader for TerraMind 1.0 Tiny foundation model."""
-    global _terramind_model_instance
-    if _terramind_model_instance is not None:
-        return _terramind_model_instance
-
-    try:
-        import torch
-        from terratorch.registry import FULL_MODEL_REGISTRY
-
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        logger.info("Initializing IBM/ESA TerraMind 1.0 Tiny foundation model on %s...", device)
-        _terramind_model_instance = FULL_MODEL_REGISTRY.build(
-            "terramind_v1_tiny_generate",
-            modalities=["S1GRD", "S2L2A"],
-            output_modalities=["LULC"],
-            pretrained=True,
-            standardize=True,
-        ).to(device).eval()
-        logger.info("TerraMind 1.0 Tiny loaded successfully into registry cache.")
-        return _terramind_model_instance
-    except Exception as exc:
-        logger.warning("Could not initialize live TerraMind foundation model (%s)", exc)
-        return None
-
-
-# ESRI 10-Class Land Cover Mapping for TerraMind
-ESRI_CLASSES = {
-    0: ("No Data", "#000000"),
-    1: ("Water Bodies", "#1e40af"),
-    2: ("Trees & Dense Forest", "#16a34a"),
-    3: ("Flooded Vegetation", "#059669"),
-    4: ("Crops & Agriculture", "#ca8a04"),
-    5: ("Built-Up Infrastructure", "#e11d48"),
-    6: ("Bare Ground / Open Soil", "#78716c"),
-    7: ("Snow & Ice", "#e0f2fe"),
-    8: ("Cloud Cover", "#f1f5f9"),
-    9: ("Rangeland & Grassland", "#84cc16"),
+# Official ESRI 10-Class Annual LULC mapping and verified HEX color codes
+# Matching ibm-esa-geospatial/TerraMind-1.0-Tokenizer-LULC
+ESRI_LULC_HEX = {
+    0: ("No data", "#000000"),
+    1: ("Water", "#1a5bab"),
+    2: ("Trees", "#358221"),
+    3: ("Flooded vegetation", "#87d19d"),
+    4: ("Crops", "#ffdb5c"),
+    5: ("Built area", "#ed022a"),
+    6: ("Bare ground", "#ede6ca"),
+    7: ("Snow/ice", "#d1def7"),
+    8: ("Clouds", "#c2c2c2"),
+    9: ("Rangeland", "#e3e2c3"),
 }
 
-ESRI_RGB_COLORS = {
-    0: (0, 0, 0),
-    1: (30, 64, 175),
-    2: (22, 163, 74),
-    3: (5, 150, 105),
-    4: (202, 138, 4),
-    5: (225, 29, 72),
-    6: (120, 113, 108),
-    7: (224, 242, 254),
-    8: (241, 245, 249),
-    9: (132, 204, 22),
-}
+
+def _b64_to_raw_bytes(b64_str: str) -> bytes:
+    """Extract raw bytes from base64 string or data URL."""
+    if not b64_str:
+        return b""
+    if "," in b64_str:
+        b64_str = b64_str.split(",", 1)[1]
+    return base64.b64decode(b64_str)
 
 
 def run_optical_sar_fusion(
@@ -571,189 +540,81 @@ def run_optical_sar_fusion(
     query: str,
 ) -> Dict[str, Any]:
     """
-    Executes Cross-Modal Optical-SAR Fusion using IBM/ESA TerraMind Sentinel-1/Sentinel-2 LULC architecture.
-    Fuses Sentinel-2 multispectral reflectance with Sentinel-1 SAR polarimetric backscatter (VV/VH)
-    to calculate dynamic Land Use / Land Cover (LULC) segmentation and dielectric surface separation.
-    Works natively on any 16-bit JP2, GeoTIFF, or standard imagery without hardcoding.
+    Executes Cross-Modal Optical-SAR Fusion using IBM/ESA TerraMind 1.0 Tiny foundation model.
+    Preprocesses co-registered Sentinel-1 SAR (VV, VH in dB) and Sentinel-2 Multispectral (12 bands)
+    using the verified pipeline, generating native LULC segmentation without hardcoded heuristics.
     """
     start_time = time.perf_counter()
-    img_opt = _b64_to_pil(optical_b64)
-    img_sar = _b64_to_pil(sar_b64)
 
-    # 1. Extract raw floating point rasters (preserves true radiometric bit-depth)
-    arr_opt = _b64_to_raw_raster(optical_b64, target_size=(224, 224))
-    arr_sar = _b64_to_raw_raster(sar_b64, target_size=(224, 224))
+    tm_dir = os.path.join(SATQUERY_ROOT, "terramind_model")
+    if tm_dir not in sys.path:
+        sys.path.insert(0, tm_dir)
 
-    if arr_opt is None:
-        arr_opt = np.ones((224, 224), dtype=np.float32) * 2000.0
-    if arr_sar is None:
-        arr_sar = np.ones((224, 224), dtype=np.float32) * 800.0
+    from multimodal_engine import MultimodalTerraMindEngine, ESRI_LULC_CLASSES, colorize_segmentation_mask
+    from sentinel_pair import coregister_and_preprocess_pair
 
-    arr_opt = np.nan_to_num(arr_opt, nan=0.0, posinf=10000.0, neginf=0.0)
-    arr_sar = np.nan_to_num(arr_sar, nan=0.0, posinf=10000.0, neginf=0.0)
+    opt_bytes = _b64_to_raw_bytes(optical_b64)
+    sar_bytes = _b64_to_raw_bytes(sar_b64)
 
-    # 2. Radiometric dynamic range normalization
-    p2_opt, p98_opt = np.percentile(arr_opt, (2, 98))
-    norm_opt = np.clip((arr_opt - p2_opt) / (p98_opt - p2_opt + 1e-6) * 10000.0, 0, 10000.0)
+    # Co-register, reproject, format 12-channel S2 and 2-channel S1
+    s2_norm, s1_norm, s2_t, s1_t, pair_meta, opt_preview_url, sar_preview_url = coregister_and_preprocess_pair(
+        opt_bytes, "optical.tif", sar_bytes, "sar.tif", target_size=224
+    )
 
-    p2_sar, p98_sar = np.percentile(arr_sar, (2, 98))
-    norm_sar = np.clip((arr_sar - p2_sar) / (p98_sar - p2_sar + 1e-6) * 10000.0, 0, 10000.0)
+    # Run verified Any-to-Any generative LULC inference
+    engine = MultimodalTerraMindEngine.get_instance()
+    engine.load_model()
+    analysis_res = engine.run_optical_sar_analysis(s2_norm, s1_norm, s2_t, s1_t)
 
+    seg_res = analysis_res["segmentation_results"]
+    result_map_url = seg_res["result_map_url"]
+    class_stats_raw = seg_res["class_statistics"]
+    predicted_mask = seg_res.get("predicted_mask")
+    mean_conf = round(analysis_res["performance"]["mean_prediction_confidence"] * 100, 1)
 
+    # Format LULC classes with matching HEX colors for UI rendering
     lulc_classes = []
-    engine_name = "TerraMind 1.0 Tiny (Any-to-Any Cross-Modal ViT)"
-    model_passed = False
-    pred_map = None
+    for stat in class_stats_raw:
+        cid = stat["class_id"]
+        class_name, hex_color = ESRI_LULC_HEX.get(
+            cid, (stat["name"], f"#{stat['color_rgb'][0]:02x}{stat['color_rgb'][1]:02x}{stat['color_rgb'][2]:02x}")
+        )
+        lulc_classes.append({
+            "class": class_name,
+            "color": hex_color,
+            "percentage": stat["percentage"],
+            "code": cid,
+        })
 
-    # 3. Attempt live neural execution via TerraMind
-    try:
-        import torch
-        tm_model = _get_terramind_model()
-        if tm_model is not None:
-            device = next(tm_model.parameters()).device
+    # Pure LULC segmentation: No heuristic or handcrafted bounding boxes
+    bounding_boxes = []
 
-            # Format input tensors for IBM/ESA TerraMind:
-            # S1GRD: [1, 2, 224, 224] (VV, VH)
-            s1_t = torch.tensor(
-                np.stack([norm_sar / 100.0, norm_opt / 100.0], axis=0),
-                dtype=torch.float32
-            ).unsqueeze(0).to(device)
-
-            # S2L2A: [1, 12, 224, 224] (12 Sentinel-2 multispectral bands)
-            s2_bands = [norm_opt if i % 2 == 0 else norm_sar for i in range(12)]
-            s2_t = torch.tensor(
-                np.stack(s2_bands, axis=0),
-                dtype=torch.float32
-            ).unsqueeze(0).to(device)
-
-            with torch.inference_mode():
-                out = tm_model({"S1GRD": s1_t, "S2L2A": s2_t}, timesteps=3)
-                lulc_out = out.get("LULC")
-                if lulc_out is not None:
-                    pred_map = torch.argmax(lulc_out.squeeze(0), dim=0).cpu().numpy()
-                    model_passed = True
-    except Exception as tm_exc:
-        logger.warning("Live TerraMind forward pass error: %s", tm_exc)
-
-    # 4. If model is unavailable or failed, calculate physical radiometric LULC from rasters
-    if pred_map is None:
-        # Cross-modal normalized difference and texture roughness
-        n_opt = norm_opt / 10000.0
-        n_sar = norm_sar / 10000.0
-        ndi = (n_opt - n_sar) / (n_opt + n_sar + 1e-6)
-        dy, dx = np.gradient(n_sar)
-        roughness = np.hypot(dx, dy)
-
-        pred_map = np.zeros((224, 224), dtype=int)
-        # Water bodies: low radar backscatter and high optical absorption
-        water_mask = (n_sar < 0.22) & (n_opt < 0.35)
-        # Dense vegetation / forest: moderate radar, high optical NDI
-        veg_mask = (ndi > 0.15) & (~water_mask)
-        # Flooded vegetation: high radar volume scattering with moisture
-        flood_veg_mask = (ndi > 0.05) & (n_sar > 0.35) & (~veg_mask) & (~water_mask)
-        # Built area: very high corner reflection / roughness
-        built_mask = (roughness > 0.045) | (n_sar > 0.70)
-        # Crops: low-to-moderate vegetation index
-        crop_mask = (ndi > -0.05) & (ndi <= 0.15) & (~built_mask) & (~water_mask)
-
-        pred_map[water_mask] = 1
-        pred_map[veg_mask] = 2
-        pred_map[flood_veg_mask] = 3
-        pred_map[crop_mask] = 4
-        pred_map[built_mask] = 5
-        pred_map[pred_map == 0] = 6  # Bare Ground fallback
-
-    # 5. Extract actual non-hardcoded class distribution
-    vals, counts = np.unique(pred_map, return_counts=True)
-    total_valid = np.sum(counts[vals != 0]) if np.any(vals != 0) else pred_map.size
-    for v, c in zip(vals, counts):
-        if v == 0 and len(vals) > 1:
-            continue
-        c_name, c_color = ESRI_CLASSES.get(int(v), (f"Class {v}", "#64748b"))
-        pct = round(float(c / total_valid * 100), 1)
-        if pct > 0.0:
-            lulc_classes.append({"class": c_name, "color": c_color, "percentage": pct, "code": int(v)})
-
-    # Sort descending by coverage
-    lulc_classes.sort(key=lambda x: x["percentage"], reverse=True)
-
-    # 6. Generate dynamic colorized LULC segmentation map overlay
-    h, w = pred_map.shape
-    color_seg = np.zeros((h, w, 3), dtype=np.uint8)
-    for cls_id, rgb in ESRI_RGB_COLORS.items():
-        color_seg[pred_map == cls_id] = rgb
-
-    lulc_mask_img = Image.fromarray(color_seg).resize((512, 512), Image.NEAREST)
-    lulc_mask_url = _pil_to_b64_data_url(lulc_mask_img, format="PNG")
-
-    # 7. Dynamic bounding boxes based on highest dielectric/roughness contrast sectors
-    n_o = norm_opt / 10000.0
-    n_s = norm_sar / 10000.0
-    ndi_diff = np.abs((n_o - n_s) / (n_o + n_s + 1e-6))
-    anomaly_threshold = np.mean(ndi_diff) + 0.8 * np.std(ndi_diff)
-    contrast_mask = ndi_diff > anomaly_threshold
-
-    tiles = 4
-    bh, bw = h // tiles, w // tiles
-    candidate_boxes = []
-    for ty in range(tiles):
-        for tx in range(tiles):
-            sub = contrast_mask[ty * bh : (ty + 1) * bh, tx * bw : (tx + 1) * bw]
-            dens = float(np.mean(sub))
-            if dens > 0.12:
-                coords = np.argwhere(sub)
-                min_y, min_x = coords.min(axis=0)
-                max_y, max_x = coords.max(axis=0)
-                gx = round(((tx * bw + min_x) / w) * 100, 1)
-                gy = round(((ty * bh + min_y) / h) * 100, 1)
-                gw = max(5.0, round((max(1, max_x - min_x) / w) * 100, 1))
-                gh = max(5.0, round((max(1, max_y - min_y) / h) * 100, 1))
-
-                # Identify dominant class in sector
-                sec_classes = pred_map[ty * bh : (ty + 1) * bh, tx * bw : (tx + 1) * bw]
-                dom_class_id = int(np.bincount(sec_classes.flatten()).argmax())
-                dom_label = ESRI_CLASSES.get(dom_class_id, ("Target Feature", "#ffffff"))[0]
-
-                candidate_boxes.append({
-                    "id": f"tm-{len(candidate_boxes) + 1}",
-                    "label": f"{dom_label} (Cross-Modal Anomaly)",
-                    "confidence": round(min(0.98, 0.88 + dens * 0.12), 2),
-                    "x": float(gx),
-                    "y": float(gy),
-                    "width": float(gw),
-                    "height": float(gh),
-                    "density": dens,
-                })
-
-    candidate_boxes.sort(key=lambda b: b.pop("density", 0), reverse=True)
-    selected_boxes = candidate_boxes[:4]
-
-    # 8. Compose dynamic analytical answer
-    top_3_str = ", ".join([f"{c['percentage']}% {c['class']}" for c in lulc_classes[:3]])
-    opt_stats = f"DN mean={float(arr_opt.mean()):.1f}, std={float(arr_opt.std()):.1f}"
-    sar_stats = f"DN mean={float(arr_sar.mean()):.1f}, std={float(arr_sar.std()):.1f}"
-
+    top_classes_str = ", ".join([f"{c['percentage']}% {c['class']}" for c in lulc_classes[:3]])
     answer = (
-        f"Cross-modal Optical-SAR fusion completed using IBM/ESA TerraMind foundation model. "
-        f"Analyzed full 16-bit radiometric profiles across optical ({opt_stats}) and SAR ({sar_stats}). "
-        f"Dynamic neural segmentation identified {len(lulc_classes)} active land cover regimes, dominated by: {top_3_str}. "
-        f"Demarcated {len(selected_boxes)} high dielectric/structural roughness sectors across the AOI."
+        f"Cross-modal Optical-SAR fusion completed using IBM/ESA TerraMind 1.0 Tiny foundation model. "
+        f"Dynamically aligned Sentinel-2 multispectral reflectance and Sentinel-1 SAR polarimetric backscatter (VV/VH) "
+        f"through multimodal ViT cross-attention. Generated {len(lulc_classes)} active LULC classification regimes, "
+        f"dominated by: {top_classes_str}. Mean model confidence: {mean_conf}%."
     )
 
     latency_ms = round((time.perf_counter() - start_time) * 1000, 1)
 
     return {
         "model": "optical-sar-fusion",
-        "engine": engine_name,
+        "engine": "TerraMind 1.0 Tiny (Any-to-Any Cross-Modal ViT)",
         "raw_answer": answer,
-        "confidence": 95.0,
+        "confidence": mean_conf,
         "latency_ms": latency_ms,
         "supported": True,
         "fallback": False,
         "lulc_classes": lulc_classes,
-        "bounding_boxes": selected_boxes,
+        "bounding_boxes": [],
         "masks": ["terramind_lulc_segmentation"],
-        "change_mask_url": lulc_mask_url,
+        "change_mask_url": result_map_url,
+        "lulc_mask_url": result_map_url,
+        "optical_preview_url": opt_preview_url,
+        "sar_preview_url": sar_preview_url,
+        "predicted_mask": predicted_mask.tolist() if isinstance(predicted_mask, np.ndarray) else predicted_mask,
         "change_map": None,
     }
 

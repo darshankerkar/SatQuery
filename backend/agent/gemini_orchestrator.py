@@ -108,7 +108,7 @@ _ROUTING_PROMPT = """You are the SatQuery AI Query Router. Your role is to exami
 
 Available specialist models:
 1. "change-detection": When the user asks about temporal changes, difference between dates, urban expansion, new constructions, deforested areas, or compares two epochs (before/after).
-2. "optical-sar-fusion": When the user inquires about radar/SAR imagery, Sentinel-1 backscatter, cloud penetration, flood/water mapping via SAR, or multimodal fusion.
+2. "optical-sar-fusion": When the user inquires about Sentinel-1, Sentinel-2, radar/SAR imagery, backscatter, cloud penetration, flood/water mapping via SAR, multimodal optical-SAR fusion, or TerraMind LULC (land cover) classification.
 3. "captioning": When the user asks for an overall summary, description, caption, or scene overview ("what is this image", "describe the scene", "generate caption").
 4. "grounding": When the user explicitly wants to pinpoint, locate, detect, find, or highlight specific physical targets with bounding boxes ("find ships", "where are the buildings", "locate airplanes").
 5. "vqa": For detailed questions, counts, spatial relations, attribute identification, or general visual question answering ("how many runways are there?", "what is the dominant crop?", "is the water body frozen?").
@@ -119,10 +119,25 @@ Respond ONLY with a JSON object:
 
 def _determine_specialist_task(query: str, input_mode: str) -> str:
     """Classifies user intent and modality into the appropriate specialist task using Groq LLM or keyword fallback."""
-    if input_mode == "bitemporal":
-        return "change-detection"
+    q_lower = query.lower()
+
+    # If explicit optical-sar mode is set, route directly to TerraMind
     if input_mode == "optical-sar":
         return "optical-sar-fusion"
+
+    # Check for Sentinel / TerraMind / SAR / LULC keywords
+    is_sentinel_sar = any(
+        w in q_lower for w in [
+            "sentinel", "sentinal", "terramind", "sar", "radar", "backscatter", "polarimetric",
+            "cross-modal", "fusion", "lulc", "land cover", "s1", "s2", "sentinel-1", "sentinel-2",
+            "sentinel1", "sentinel2"
+        ]
+    )
+    if is_sentinel_sar and input_mode in ("bitemporal", "optical-sar"):
+        return "optical-sar-fusion"
+
+    if input_mode == "bitemporal":
+        return "change-detection"
 
     client = _get_groq_client()
     if client:
@@ -145,11 +160,13 @@ def _determine_specialist_task(query: str, input_mode: str) -> str:
         except Exception as err:
             logger.info("Groq routing failed (%s); falling back to rule-based classifier.", err)
 
-    q_lower = query.lower()
+    if any(w in q_lower for w in [
+        "sar", "radar", "backscatter", "fusion", "polarimetric", "penetration", "roughness",
+        "terramind", "lulc", "sentinel", "sentinal", "land cover", "s1", "s2", "cross-modal"
+    ]):
+        return "optical-sar-fusion"
     if any(w in q_lower for w in ["change", "difference", "growth", "before", "after", "conversion", "expansion", "timeline", "compare"]):
         return "change-detection"
-    if any(w in q_lower for w in ["sar", "radar", "backscatter", "fusion", "polarimetric", "penetration", "roughness", "terramind", "lulc"]):
-        return "optical-sar-fusion"
     if any(w in q_lower for w in ["identify", "locate", "detect", "find", "where", "bounding", "box", "vessel", "ship", "building", "vehicle", "aircraft", "see", "show", "spot", "highlight", "search", "look for", "localise", "localize"]):
         return "grounding"
     if any(w in q_lower for w in ["describe", "description", "caption", "captioning", "overview", "summary", "summarize", "explain this scene", "what is in this"]):
@@ -300,8 +317,29 @@ def orchestrate(
 
     modality = vision.get("modality", "optical")
 
+    # Inspect raw base64 header for TIFF magic numbers (II*\0, MM\0*, II+\0, MM\0+)
+    def _is_tiff_b64(b64_str: Optional[str]) -> bool:
+        if not b64_str:
+            return False
+        try:
+            s = b64_str.split(",", 1)[1] if "," in b64_str else b64_str
+            raw = base64.b64decode(s[:64])
+            return raw.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"))
+        except Exception:
+            return False
+
+    has_tiff = _is_tiff_b64(image_primary_b64) or _is_tiff_b64(image_secondary_b64)
+
     # ── Stage 2: Classify Task and Execute Specialist ──
-    task = _determine_specialist_task(query, input_mode)
+    # If dual imagery contains TIFF rasters, SAR modality, or optical-sar is selected:
+    if image_secondary_b64 and (has_tiff or modality == "sar" or input_mode == "optical-sar"):
+        task = "optical-sar-fusion"
+        input_mode = "optical-sar"
+    else:
+        task = _determine_specialist_task(query, input_mode)
+        if task == "optical-sar-fusion":
+            input_mode = "optical-sar"
+
     model_id = TASK_TO_MODEL.get(task, "vqa")
     logger.info("Routing query to specialist task: %s (model: %s)", task, model_id)
 
@@ -350,10 +388,13 @@ def orchestrate(
             "masks": specialist_result.get("masks", []),
             "change_map": specialist_result.get("change_map"),
             "change_area_km2": specialist_result.get("change_area_km2"),
-            "total_change_pct": specialist_result.get("total_change_pct"),
             "change_mask_url": specialist_result.get("change_mask_url"),
             "change_overlay_url": specialist_result.get("change_overlay_url"),
             "lulc_classes": specialist_result.get("lulc_classes"),
+            "optical_preview_url": specialist_result.get("optical_preview_url"),
+            "sar_preview_url": specialist_result.get("sar_preview_url"),
+            "lulc_mask_url": specialist_result.get("lulc_mask_url"),
+            "predicted_mask": specialist_result.get("predicted_mask"),
         },
         "execution_summary": exec_summary,
         "fallback_used": specialist_result.get("fallback", False),

@@ -27,6 +27,7 @@ export default function AnalysisChatPage() {
 
   const [primaryImage, setPrimaryImage] = useState<StagedImage | null>(null);
   const [secondaryImage, setSecondaryImage] = useState<StagedImage | null>(null);
+  const [dualMode, setDualMode] = useState<"optical-sar" | "bitemporal">("optical-sar");
   const [query, setQuery] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDraggingOverall, setIsDraggingOverall] = useState(false);
@@ -34,6 +35,28 @@ export default function AnalysisChatPage() {
   const primaryInputRef = useRef<HTMLInputElement>(null);
   const secondaryInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Helper to test if imagery files imply Sentinel-1/2 or Optical-SAR
+  const isSentinelOrSAR = (f1?: StagedImage | null, f2?: StagedImage | null) => {
+    const combined = `${f1?.name || ""} ${f1?.format || ""} ${f2?.name || ""} ${f2?.format || ""}`.toLowerCase();
+    return (
+      combined.includes("s1") ||
+      combined.includes("s2") ||
+      combined.includes("sentinel") ||
+      combined.includes("sar") ||
+      combined.includes("tif") ||
+      combined.includes("tiff") ||
+      combined.includes("grd") ||
+      combined.includes("l2a")
+    );
+  };
+
+  // Automatically select Optical-SAR (TerraMind) if uploaded rasters are Sentinel / SAR / TIF
+  useEffect(() => {
+    if (secondaryImage && isSentinelOrSAR(primaryImage, secondaryImage)) {
+      setDualMode("optical-sar");
+    }
+  }, [primaryImage, secondaryImage]);
 
   // Primary image is required, secondary is optional
   const canSubmit = !!primaryImage && query.trim().length > 0 && !isSubmitting;
@@ -143,6 +166,8 @@ export default function AnalysisChatPage() {
       await setItemIDB("satquery_primary_b64", primaryB64);
       await setItemIDB("satquery_primary_dataurl", primaryDataUrl);
       await setItemIDB("satquery_primary_mime", primaryMime);
+      await setItemIDB("satquery_primary_name", primaryImage.name);
+      sessionStorage.setItem("satquery_primary_name", primaryImage.name);
 
       // Derive auto-routing mode passed to backend
       let derivedMode: InputMode = "single";
@@ -153,11 +178,15 @@ export default function AnalysisChatPage() {
         await setItemIDB("satquery_secondary_b64", secondaryB64);
         await setItemIDB("satquery_secondary_dataurl", secondaryDataUrl);
         await setItemIDB("satquery_secondary_mime", secondaryMime);
-        derivedMode = "bitemporal";
+        await setItemIDB("satquery_secondary_name", secondaryImage.name);
+        sessionStorage.setItem("satquery_secondary_name", secondaryImage.name);
+        derivedMode = dualMode;
       } else {
         await removeItemIDB("satquery_secondary_b64");
         await removeItemIDB("satquery_secondary_dataurl");
         await removeItemIDB("satquery_secondary_mime");
+        await removeItemIDB("satquery_secondary_name");
+        sessionStorage.removeItem("satquery_secondary_name");
       }
 
       sessionStorage.setItem(
@@ -249,7 +278,47 @@ export default function AnalysisChatPage() {
           {/* Staged Imagery Tray inside / above the Composer */}
           <div className="space-y-2">
             
-
+            {/* Dual Imagery Engine Selector Pill (Shown when second raster is added) */}
+            {secondaryImage && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#16181B] border border-[#2D333A] text-xs transition-all">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-[#8E9498]">Target Engine:</span>
+                  <div className="inline-flex rounded-sm bg-[#101214] p-0.5 border border-[#2B3037]">
+                    <button
+                      type="button"
+                      onClick={() => setDualMode("optical-sar")}
+                      className={cn(
+                        "px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-all flex items-center gap-1.5 cursor-pointer",
+                        dualMode === "optical-sar"
+                          ? "bg-[#06b6d4]/20 text-[#22d3ee] border border-[#06b6d4]/50 shadow-sm"
+                          : "text-[#757B80] hover:text-[#D7D9D9]"
+                      )}
+                      title="Route to TerraMind 1.0 Tiny for Sentinel-1/2 cross-modal LULC segmentation"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#06b6d4]" />
+                      <span>Optical + SAR (TerraMind)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDualMode("bitemporal")}
+                      className={cn(
+                        "px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-all flex items-center gap-1.5 cursor-pointer",
+                        dualMode === "bitemporal"
+                          ? "bg-[#C96D5D]/20 text-[#f87171] border border-[#C96D5D]/50 shadow-sm"
+                          : "text-[#757B80] hover:text-[#D7D9D9]"
+                      )}
+                      title="Route to ChangeFormer for dual-epoch change detection"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#C96D5D]" />
+                      <span>Bi-Temporal (ChangeFormer)</span>
+                    </button>
+                  </div>
+                </div>
+                <span className="text-[10px] font-mono text-[#62686F]">
+                  {dualMode === "optical-sar" ? "Sentinel-1/2 Cross-Modal LULC Engine" : "Epoch T1 vs T2 Change Detection"}
+                </span>
+              </div>
+            )}
 
             {/* Dual Staged Raster Upload Slots (Primary Required + Secondary Optional) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">

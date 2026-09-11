@@ -123,6 +123,9 @@ export interface AnalysisEvidence {
     code?: number;
   }>;
   lulcMaskUrl?: string;
+  opticalPreviewUrl?: string;
+  sarPreviewUrl?: string;
+  predictedMask?: number[][];
 }
 
 

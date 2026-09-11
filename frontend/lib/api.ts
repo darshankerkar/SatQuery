@@ -74,13 +74,18 @@ export async function getAnalysisResult(
             sessionStorage.getItem("satquery_secondary_dataurl") ||
             undefined;
 
-          parsed.imagePrimary = primaryDataUrl;
+          if (parsed.evidence?.opticalPreviewUrl) {
+            parsed.imagePrimary = parsed.evidence.opticalPreviewUrl;
+          } else {
+            parsed.imagePrimary = primaryDataUrl;
+          }
+
           if (parsed.inputMode === "bitemporal") {
             parsed.imageBefore = primaryDataUrl;
             parsed.imageAfter = secondaryDataUrl;
           } else if (parsed.inputMode === "optical-sar") {
-            parsed.imageOptical = primaryDataUrl;
-            parsed.imageSAR = secondaryDataUrl;
+            parsed.imageOptical = parsed.evidence?.opticalPreviewUrl || primaryDataUrl;
+            parsed.imageSAR = parsed.evidence?.sarPreviewUrl || secondaryDataUrl;
           }
           return parsed;
         }
@@ -201,6 +206,10 @@ export interface BackendAnalysisResult {
     change_area_km2: number | null;
     total_change_pct: number | null;
     change_mask_url?: string | null;
+    optical_preview_url?: string | null;
+    sar_preview_url?: string | null;
+    lulc_mask_url?: string | null;
+    predicted_mask?: number[][] | null;
     lulc_classes?: Array<{
       class: string;
       color: string;
@@ -257,6 +266,10 @@ export function mapBackendToAnalysisResult(
   const taskType = (raw.task || "vqa") as AnalysisResult["taskType"];
   const inputMode = (raw.input_mode || "single") as AnalysisResult["inputMode"];
 
+  const opticalPreview = raw.visual_evidence.optical_preview_url || undefined;
+  const sarPreview = raw.visual_evidence.sar_preview_url || undefined;
+  const lulcMask = raw.visual_evidence.lulc_mask_url || raw.visual_evidence.change_mask_url || undefined;
+
   return {
     id: raw.id,
     query: raw.query,
@@ -268,11 +281,11 @@ export function mapBackendToAnalysisResult(
     processingDurationMs: 3200,
     createdAt: raw.created_at,
     status: "complete",
-    imagePrimary: primaryPreviewUrl,
+    imagePrimary: opticalPreview || primaryPreviewUrl,
     imageBefore: inputMode === "bitemporal" ? primaryPreviewUrl : undefined,
     imageAfter: inputMode === "bitemporal" ? secondaryPreviewUrl : undefined,
-    imageOptical: inputMode === "optical-sar" ? primaryPreviewUrl : undefined,
-    imageSAR: inputMode === "optical-sar" ? secondaryPreviewUrl : undefined,
+    imageOptical: inputMode === "optical-sar" ? (opticalPreview || primaryPreviewUrl) : undefined,
+    imageSAR: inputMode === "optical-sar" ? (sarPreview || secondaryPreviewUrl) : undefined,
     evidence: {
       layers: [
         {
@@ -299,8 +312,8 @@ export function mapBackendToAnalysisResult(
         {
           id: "mask",
           label: "Segmentation Overlay",
-          available: raw.visual_evidence.masks.length > 0,
-          defaultVisible: false,
+          available: (raw.visual_evidence.masks.length > 0) || !!lulcMask,
+          defaultVisible: !!lulcMask,
           description: "Pixel-level segmentation mask",
         },
         {
@@ -323,7 +336,10 @@ export function mapBackendToAnalysisResult(
       changeAreaKm2: raw.visual_evidence.change_area_km2 ?? undefined,
       totalChangePercentage: raw.visual_evidence.total_change_pct ?? undefined,
       lulcClasses: raw.visual_evidence.lulc_classes ?? undefined,
-      lulcMaskUrl: raw.visual_evidence.change_mask_url ?? undefined,
+      lulcMaskUrl: lulcMask,
+      opticalPreviewUrl: opticalPreview,
+      sarPreviewUrl: sarPreview,
+      predictedMask: raw.visual_evidence.predicted_mask ?? undefined,
     },
 
     executionTrace: (raw.execution_summary || []).map((step, i) => ({
