@@ -18,7 +18,6 @@ const ReactCompareSliderImage = dynamic(
 
 const QUICK_SEARCH_CHIPS = [
   "Mumbai",
-  "Ganga Basin",
   "Kaziranga",
   "Visakhapatnam",
   "Bengaluru",

@@ -663,6 +663,16 @@ def _get_vqa_model():
         logger.debug("Sentencepiece patch warning: %s", e)
 
     # Transformers compatibility patches for custom remote InternVL code
+    from transformers.generation import GenerationMixin
+    try:
+        from transformers.cache_utils import DynamicCache, DynamicLayer
+        if not hasattr(DynamicLayer, "__getitem__"):
+            DynamicLayer.__getitem__ = lambda self, idx: self.keys if idx == 0 else self.values
+        if not hasattr(DynamicCache, "__getitem__"):
+            DynamicCache.__getitem__ = lambda self, idx: (self.layers[idx].keys, self.layers[idx].values) if idx < len(self.layers) else None
+    except Exception as e:
+        logger.debug("DynamicCache patch warning: %s", e)
+
     if not hasattr(PreTrainedModel, "all_tied_weights_keys"):
         PreTrainedModel.all_tied_weights_keys = {}
     if not hasattr(PreTrainedModel, "_tied_weights_keys"):
@@ -682,12 +692,44 @@ def _get_vqa_model():
     ).eval().to(device)
 
     # Ensure all tied keys and generation mixins are present on loaded model and submodules
+    from transformers import GenerationConfig
     for m in [_vqa_model_instance, getattr(_vqa_model_instance, "language_model", None)]:
         if m is not None:
             if not hasattr(m, "all_tied_weights_keys"):
                 m.all_tied_weights_keys = {}
             if not hasattr(m, "_tied_weights_keys"):
                 m._tied_weights_keys = {}
+            if not hasattr(m, "generation_config") or getattr(m, "generation_config", None) is None:
+                try:
+                    m.generation_config = GenerationConfig.from_model_config(m.config)
+                except Exception:
+                    pass
+            if not hasattr(m, "generate"):
+                m_cls = type(m)
+                if GenerationMixin not in m_cls.__bases__:
+                    m_cls.__bases__ = m_cls.__bases__ + (GenerationMixin,)
+
+    # Patch prepare_inputs_for_generation to handle modern transformers DynamicCache & position_ids
+    if hasattr(_vqa_model_instance, "language_model"):
+        cls_causal = type(_vqa_model_instance.language_model)
+        if not getattr(cls_causal, "_satquery_patched", False):
+            orig_prep = cls_causal.prepare_inputs_for_generation
+
+            def patched_prep(self, input_ids, past_key_values=None, attention_mask=None, inputs_embeds=None, **kwargs):
+                if past_key_values is not None:
+                    if hasattr(past_key_values, 'get_seq_length') and past_key_values.get_seq_length() == 0:
+                        past_key_values = None
+                    elif hasattr(past_key_values, '__len__') and len(past_key_values) == 0:
+                        past_key_values = None
+                res = orig_prep(self, input_ids, past_key_values=past_key_values, attention_mask=attention_mask, inputs_embeds=inputs_embeds, **kwargs)
+                pos = res.get('position_ids')
+                inp = res.get('input_ids')
+                if pos is not None and inp is not None and pos.shape[-1] > inp.shape[-1]:
+                    res['position_ids'] = pos[:, -inp.shape[-1]:]
+                return res
+
+            cls_causal.prepare_inputs_for_generation = patched_prep
+            cls_causal._satquery_patched = True
 
     _vqa_tokenizer_instance = AutoTokenizer.from_pretrained(
         model_name,
@@ -737,6 +779,8 @@ def run_vqa(image_b64: str, query: str) -> Dict[str, Any]:
                 raw_answer = model.chat(tokenizer, pixel_values, prompt, generation_config)
             logger.info("Executed live Mini-InternVL2 VQA in fast mode: %s", raw_answer)
     except Exception as exc:
+        import traceback
+        traceback.print_exc()
         logger.warning("Live Mini-InternVL2 execution fallback (%s)", exc)
 
     if not raw_answer:
